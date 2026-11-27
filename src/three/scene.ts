@@ -219,6 +219,34 @@ function niveauDepart() {
 }
 const CALQUE_CLIC = 1            // copies invisibles des bâtiments, servent seulement au clic
 const matPave = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, flatShading: true })
+/* ── Lampadaires ── */
+/** vitre des lanternes : sombre le jour, elle s'allume la nuit (voir appliquerHeure) */
+const matLanterne = new THREE.MeshStandardMaterial({ color: 0x3a3226, emissive: 0xffc46a, emissiveIntensity: 0, roughness: 0.5, flatShading: true })
+const matFerLampe = new THREE.MeshStandardMaterial({ color: 0x2b2724, roughness: 0.6, metalness: 0.3, flatShading: true })
+const matSocleLampe = new THREE.MeshStandardMaterial({ color: 0x7a756a, roughness: 1, flatShading: true })
+for (const m of [matLanterne, matFerLampe, matSocleLampe]) m.userData.partage = true
+/** poteau, plateau, montants et chapeau de la lanterne (en mètres), et la vitre */
+const GEO_FER_LAMPE = mergeGeometries([
+  new THREE.CylinderGeometry(0.055, 0.07, 2.75, 6).translate(0, 0.3 + 1.375, 0),
+  new THREE.BoxGeometry(0.36, 0.05, 0.36).translate(0, 3.05, 0),
+  ...[[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([sx, sz]) => new THREE.BoxGeometry(0.03, 0.4, 0.03).translate(sx * 0.14, 3.27, sz * 0.14)),
+  new THREE.ConeGeometry(0.27, 0.26, 4).rotateY(Math.PI / 4).translate(0, 3.585, 0),
+])!
+const GEO_VITRE_LAMPE = new THREE.BoxGeometry(0.26, 0.38, 0.26).translate(0, 3.265, 0)
+const GEO_SOCLE_LAMPE = new THREE.BoxGeometry(0.32, 0.3, 0.32).translate(0, 0.15, 0)
+for (const g of [GEO_FER_LAMPE, GEO_VITRE_LAMPE, GEO_SOCLE_LAMPE]) g.userData.partage = true
+/** tache de lumière ronde et douce (halo des lanternes, flaque de lumière au sol) */
+let LUEUR: THREE.Texture | null = null
+function lueur() {
+  if (LUEUR) return LUEUR
+  const c = document.createElement('canvas'); c.width = c.height = 64
+  const x = c.getContext('2d')!, g = x.createRadialGradient(32, 32, 0, 32, 32, 32)
+  g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.35, 'rgba(255,255,255,0.45)'); g.addColorStop(1, 'rgba(255,255,255,0)')
+  x.fillStyle = g; x.fillRect(0, 0, 64, 64)
+  LUEUR = new THREE.CanvasTexture(c)
+  LUEUR.colorSpace = THREE.SRGBColorSpace
+  return LUEUR
+}
 matPave.userData.partage = true
 /** ciel de jour : plus pâle et voilé l'hiver */
 const CIEL: Record<Saison, number> = { printemps: 0x9ccbea, ete: 0x9cc6e6, automne: 0xaac2d6, hiver: 0xbcc9d4 }
@@ -406,7 +434,7 @@ export class VillageScene {
 
     // vider
     for (const o of [...this.groupeBat.children]) { this.groupeBat.remove(o); this.libérer(o) }
-    this.cliquables = []; this.emetteurs = []; this.rotatifs = []; this.collisions = []
+    this.cliquables = []; this.emetteurs = []; this.rotatifs = []; this.collisions = []; this.lampes = null
 
     // les défenses (palissade, muraille, fossé, portes) forment l'enceinte ; le reste occupe les cases du plan
     const items = ordre.map((id, i) => ({ id, i, b: BI[id] })).filter(x => x.b)
@@ -652,6 +680,7 @@ export class VillageScene {
     paves.count = np
     paves.receiveShadow = true
     this.groupeBat.add(paves)
+    this.poserLampadaires(rues)
 
     // routes de terre : vers les plaines au sud-ouest, vers les mines au nord ; en courbes douces
     const routes = [ROUTE_PLAINES, ROUTE_NORD].map(r => adoucir(r.map(([x, z]) => [x * S, z * S] as [number, number])))
@@ -799,6 +828,51 @@ export class VillageScene {
     this.materiaux(this.groupeBat); this.materiaux(this.groupeDecor); this.alleger()
     this.setSaison(this.saison)
     if (premier) this.cadrer()
+  }
+
+  /* ───────── Lampadaires ───────── */
+  private lampes: { halo: THREE.Points; flaques: THREE.InstancedMesh } | null = null
+  /**
+   * Un lampadaire à chaque carrefour des rues, et un coin sur deux le long des rues droites : au coin d'une case,
+   * juste au bord du pavé (jamais sur la rue ni sur un bâtiment, qui en restent à 1,2 m). Le jour on voit le poteau
+   * et sa lanterne éteinte ; la nuit la lanterne brille et éclaire le sol autour.
+   */
+  private poserLampadaires(rues: Set<string>) {
+    const deg = new Map<string, number>()
+    for (const e of rues) {
+      const [a, b] = e.slice(1).split(',').map(Number)
+      for (const k of [a + ',' + b, e[0] === 'h' ? (a + 1) + ',' + b : a + ',' + (b + 1)]) deg.set(k, (deg.get(k) ?? 0) + 1)
+    }
+    const pts: [number, number][] = []
+    for (const [k, n] of deg) {
+      const [a, b] = k.split(',').map(Number)
+      if (n < 3 && (a + b) % 2 !== 0) continue
+      // coin choisi au hasard (mais toujours le même) parmi les quatre autour du carrefour
+      const h = Math.sin(a * 12.9898 + b * 78.233) * 43758.5453, r = h - Math.floor(h)
+      const x = (a - 0.5) * S + (r < 0.5 ? 1.05 : -1.05), z = (b - 0.5) * S + ((r * 7) % 1 < 0.5 ? 1.05 : -1.05)
+      if (distRiviereLisse(x, z) < LARGEUR_RIVIERE * S / 2 + 1.0) continue
+      pts.push([x, z])
+    }
+    const n = pts.length
+    if (!n) return
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), un = new THREE.Vector3(1, 1, 1), p = new THREE.Vector3(), haut = new THREE.Vector3(0, 1, 0)
+    for (const [geo, m] of [[GEO_SOCLE_LAMPE, matSocleLampe], [GEO_FER_LAMPE, matFerLampe], [GEO_VITRE_LAMPE, matLanterne]] as const) {
+      const im = new THREE.InstancedMesh(geo, m, n)
+      pts.forEach(([x, z], k) => im.setMatrixAt(k, m4.compose(p.set(x, 0, z), q.setFromAxisAngle(haut, (x * 7 + z * 3) % 1.57), un)))
+      im.castShadow = m !== matLanterne; im.receiveShadow = true
+      this.groupeBat.add(im)
+    }
+    for (const [x, z] of pts) this.collisions.push({ x, z, r: 0.18 })
+    // halo autour de chaque lanterne, et flaque de lumière sur le sol
+    const pos = new Float32Array(n * 3)
+    pts.forEach(([x, z], k) => pos.set([x, 3.27, z], k * 3))
+    const gh = new THREE.BufferGeometry(); gh.setAttribute('position', new THREE.BufferAttribute(pos, 3))
+    const halo = new THREE.Points(gh, new THREE.PointsMaterial({ map: lueur(), color: 0xffc070, size: 2.6, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending }))
+    const flaques = new THREE.InstancedMesh(new THREE.PlaneGeometry(7, 7).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: lueur(), color: 0xffa850, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending }), n)
+    pts.forEach(([x, z], k) => flaques.setMatrixAt(k, m4.makeTranslation(x, 0.12, z)))
+    halo.visible = flaques.visible = false
+    this.groupeBat.add(halo, flaques)
+    this.lampes = { halo, flaques }
   }
 
   /* ───────── Choix d'une place pour poser un bâtiment ───────── */
@@ -1044,9 +1118,12 @@ export class VillageScene {
 
   private libérer(o: THREE.Object3D) {
     o.traverse(c => {
-      const m = c as THREE.Mesh
+      const m = c as THREE.Mesh, pts = c as THREE.Points
+      // halo des lampadaires
+      if (pts.isPoints) { pts.geometry.dispose(); (pts.material as THREE.Material).dispose(); return }
       if (m.isMesh) {
-        m.geometry?.dispose()
+        // (les formes partagées, celles des lampadaires, servent à chaque reconstruction)
+        if (m.geometry?.userData?.partage !== true) m.geometry?.dispose()
         // les matériaux partagés (cache) sont conservés ; on libère seulement ceux des parcelles et du décor
         const mats = Array.isArray(m.material) ? m.material : [m.material]
         for (const mt of mats) if (mt && (mt as THREE.Material).userData?.partage !== true && !(mt as THREE.MeshStandardMaterial).flatShading) mt.dispose()
@@ -1202,6 +1279,14 @@ export class VillageScene {
     this.hemi.intensity = 0.28 + jour * 0.8
     this.hemi.color.copy(new THREE.Color(0x40557a).lerp(new THREE.Color(0xcfe3f5), jour))
     matFenetre.emissiveIntensity = (1 - jour) * 1.8
+    // lampadaires : la lanterne s'allume au crépuscule, son halo et la lumière au sol avec elle
+    const nuit = Math.min(1, (1 - jour) * 1.3)
+    matLanterne.emissiveIntensity = nuit * 3.2
+    if (this.lampes) {
+      ;(this.lampes.halo.material as THREE.PointsMaterial).opacity = nuit * 0.85
+      ;(this.lampes.flaques.material as THREE.MeshBasicMaterial).opacity = nuit * 0.62
+      this.lampes.halo.visible = this.lampes.flaques.visible = nuit > 0.02
+    }
   }
 
   /* ───────── Entrées ───────── */
