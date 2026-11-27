@@ -5,10 +5,11 @@ import { BI } from '../data/catalogue'
 import { construireLigne, demiPorte, ECHELLE, ENCEINTE, matFenetre, matEau, rayon, appliquerSaison, teinteSaison, NEIGE } from './batiments'
 import { construireBatiment, construireChantier } from './modeles'
 import type { Saison } from '../logic/calendrier'
-import { cleCase, casesDe, terrainDe, dansLaRoche, type Case, type Plan, type Option } from '../logic/plan'
+import { cleCase, casesDe, terrainDe, dansLaRoche, exterieur, type Case, type Plan, type Option } from '../logic/plan'
 import { PALISSADES, ROUTE_PLAINES, ROUTE_NORD, LARGEUR_RIVIERE, CHAMPS, MONTAGNES, ESPACEMENT, horsVallee, casePiedMont, montagneContre, distLigne, dansPolygone, type P } from '../logic/carte'
 import { ajouterLigne, fusionLignes, ruban, construirePont, croiserRiviere, passagesRiviere, distRiviereLisse, hauteurSol, versVallee, adoucir, COURS, S, TAILLE_SOL, CARREAUX_SOL } from './terrain'
 import { construirePerso, animerPerso, libererPerso, couleurDe, TAILLE_PERSO, type Perso } from './perso'
+import { Habitants, type Peuplement, type Rect } from './habitants'
 
 export type Mode = 'maquette' | 'balade'
 /** Position diffusée aux autres joueurs pendant la balade. */
@@ -219,6 +220,12 @@ function niveauDepart() {
 }
 const CALQUE_CLIC = 1            // copies invisibles des bâtiments, servent seulement au clic
 const matPave = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, flatShading: true })
+/** distance du point (x, z) au segment a b */
+function distSeg2(x: number, z: number, a: [number, number], b: [number, number]) {
+  const dx = b[0] - a[0], dz = b[1] - a[1], l = dx * dx + dz * dz
+  const t = l ? Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / l)) : 0
+  return Math.hypot(x - a[0] - t * dx, z - a[1] - t * dz)
+}
 /* ── Lampadaires ── */
 /** vitre des lanternes : sombre le jour, elle s'allume la nuit (voir appliquerHeure) */
 const matLanterne = new THREE.MeshStandardMaterial({ color: 0x3a3226, emissive: 0xffc46a, emissiveIntensity: 0, roughness: 0.5, flatShading: true })
@@ -303,6 +310,12 @@ export class VillageScene {
   private collisions: Collision[] = []
   private anneau: THREE.Mesh
   private tailleAnneau = 1
+  /** habitants qui animent le village (passants, paysans, gardes), et ce qu'il faut pour les placer */
+  private habitants = new Habitants()
+  private nuit = 0
+  private population = { villageois: null as number | null, soldats: 0 }
+  private lieux: Omit<Peuplement, 'travaux' | 'passants' | 'gardes'> & { travaux: (Peuplement['travaux'][number] & { saisonnier: boolean })[] } | null = null
+  private pleins: Rect[] = []
   private signature = ''
   private signatureDecor = ''
   private saison: Saison = 'ete'
@@ -386,7 +399,7 @@ export class VillageScene {
     this.scene.add(this.soleil, this.soleil.target)
     this.scene.fog = new THREE.Fog(0x9cc3e0, 90 * ESPACEMENT, 320 * ESPACEMENT)
 
-    this.scene.add(this.groupeDecor, this.groupeBat)
+    this.scene.add(this.groupeDecor, this.groupeBat, this.habitants.groupe)
 
     this.anneau = new THREE.Mesh(
       new THREE.RingGeometry(2.0 * ECHELLE, 2.3 * ECHELLE, 40),
@@ -434,7 +447,7 @@ export class VillageScene {
 
     // vider
     for (const o of [...this.groupeBat.children]) { this.groupeBat.remove(o); this.libérer(o) }
-    this.cliquables = []; this.emetteurs = []; this.rotatifs = []; this.collisions = []; this.lampes = null
+    this.cliquables = []; this.emetteurs = []; this.rotatifs = []; this.collisions = []; this.lampes = null; this.pleins = []
 
     // les défenses (palissade, muraille, fossé, portes) forment l'enceinte ; le reste occupe les cases du plan
     const items = ordre.map((id, i) => ({ id, i, b: BI[id] })).filter(x => x.b)
@@ -537,6 +550,7 @@ export class VillageScene {
       for (const r of rects) {
         const a = g.localToWorld(new THREE.Vector3(r.x - r.w / 2, 0, r.z - r.d / 2)), b = g.localToWorld(new THREE.Vector3(r.x + r.w / 2, 0, r.z + r.d / 2))
         const x0 = Math.min(a.x, b.x), x1 = Math.max(a.x, b.x), z0 = Math.min(a.z, b.z), z1 = Math.max(a.z, b.z)
+        this.pleins.push({ x0, x1, z0, z1 })
         // une rangée de cercles le long du grand côté
         const lx = x1 - x0, lz = z1 - z0, rr = Math.min(lx, lz) / 2, n = Math.max(1, Math.round(Math.max(lx, lz) / Math.max(0.5, 2 * rr)))
         for (let k = 0; k < n; k++) {
@@ -548,6 +562,7 @@ export class VillageScene {
     // terrain de chaque bâtiment (plan.ts) : il en occupe toute la surface, sans déborder sur les rues ;
     // posé directement sur l'herbe, sans terrain battu
     const MARGE_RUE = 1.2, MARGE_VOISIN = 0.35, MARGE_DEHORS = 0.6
+    const travaux: NonNullable<typeof this.lieux>['travaux'] = []
     const poser = (x: typeof parcelles[number], chantier: boolean) => {
       const t = terrainDe(x)
       const marge = (rue: boolean) => (!x.coeur ? MARGE_DEHORS : rue ? MARGE_RUE : MARGE_VOISIN) / S
@@ -573,6 +588,13 @@ export class VillageScene {
       if (roche) this.collisions.push({ x: g.position.x, z: g.position.z, r: rayon(BI[x.id].shape) * ECHELLE })
       else murs(g)
       emprise(g, x.coeur)
+      // les bâtiments de production du dehors ont leurs travailleurs (pas encore pendant le chantier)
+      if (!chantier && exterieur(x.id) && BI[x.id].mo > 0) {
+        const r = { x0: ux0 * S, x1: ux1 * S, z0: uz0 * S, z1: uz1 * S }
+        // mine ou carrière : on reste sur le replat devant l'entrée, pas dans la pente
+        const relief = roche ? (px: number, pz: number) => Math.max(0, hauteurSol(px, pz)) : undefined
+        travaux.push({ r, n: Math.min(3, BI[x.id].mo), relief, saisonnier: ['champ', 'vigne', 'verger', 'ruches'].includes(BI[x.id].shape) })
+      }
       this.groupeBat.add(g)
       this.cliquables.push(g)
     }
@@ -777,6 +799,35 @@ export class VillageScene {
       this.groupeBat.add(g)
     }
 
+    // ── où vont les habitants : rues praticables (pas dans l'eau, sauf sur un pont), rondes le long des palissades ──
+    const noeuds = new Map<string, [number, number]>(), voisins = new Map<string, string[]>()
+    const dansEau = (x: number, z: number) => distRiviereLisse(x, z) < LARGEUR_RIVIERE * S / 2 + 0.2
+    for (const e of rues) {
+      const [a, b] = e.slice(1).split(',').map(Number), k1 = a + ',' + b, k2 = e[0] === 'h' ? (a + 1) + ',' + b : a + ',' + (b + 1)
+      const p1: [number, number] = [(a - 0.5) * S, (b - 0.5) * S], p2: [number, number] = e[0] === 'h' ? [p1[0] + S, p1[1]] : [p1[0], p1[1] + S]
+      let mouille = false
+      for (let t = 0.05; t < 1; t += 0.1) if (dansEau(p1[0] + (p2[0] - p1[0]) * t, p1[1] + (p2[1] - p1[1]) * t)) { mouille = true; break }
+      if (mouille && !ponts.some(o => distSeg2(o.x, o.z, p1, p2) < 4)) continue
+      noeuds.set(k1, p1); noeuds.set(k2, p2)
+      ;(voisins.get(k1) ?? voisins.set(k1, []).get(k1)!).push(k2)
+      ;(voisins.get(k2) ?? voisins.set(k2, []).get(k2)!).push(k1)
+    }
+    const rondes: Peuplement['rondes'] = [], postes: Peuplement['postes'] = []
+    const gardee = defenses.some(x => x.b.shape === 'palissade' || x.b.shape === 'mur')
+    for (const [P, dedans] of [[PN, 1], [PS, -1]] as const) {
+      const z = P.z * S + dedans * 1.0, porte = P.porte * S
+      // deux gardes à chaque porte, face au dehors
+      for (const s of [-1, 1]) postes.push({ x: porte + s * 2.2, z: P.z * S + dedans * 1.2, yaw: dedans > 0 ? Math.PI : 0 })
+      if (!gardee) continue
+      // la ronde longe la palissade côté village, sauf devant la porte et là où passe la rivière
+      let tr: [number, number][] = [[P.a * S + 1.5, P.b * S - 1.5]]
+      for (const [t0, t1] of [[porte - 3, porte + 3] as [number, number], ...passagesRiviere(P.z * S).map(([u, v]) => [u - 1.5, v + 1.5] as [number, number])])
+        tr = tr.flatMap(([x0, x1]): [number, number][] => t1 <= x0 || t0 >= x1 ? [[x0, x1]] : [[x0, t0], [t1, x1]].filter(([u, v]) => v - u > 6) as [number, number][])
+      for (const [x0, x1] of tr) rondes.push({ z, x0, x1 })
+    }
+    // (les habitants sont placés à la fin, par setSaison : personne aux champs l'hiver)
+    this.lieux = { noeuds, voisins, travaux, pleins: this.pleins, rondes, postes }
+
     // ── enceinte : les deux palissades du MJ, au nord et au sud du village, avec une porte chacune ──
     this.R = 9 * S
     this.depart.set(PS.porte * S, 0, (PS.z + 2.2) * S)
@@ -828,6 +879,57 @@ export class VillageScene {
     this.materiaux(this.groupeBat); this.materiaux(this.groupeDecor); this.alleger()
     this.setSaison(this.saison)
     if (premier) this.cadrer()
+  }
+
+  /* ───────── Habitants ───────── */
+  /** Place les habitants : passants selon la population, paysans sur les terrains de production (personne aux
+   * champs l'hiver), gardes selon l'armée. Moins nombreux en graphismes bas. */
+  private peupler() {
+    const l = this.lieux
+    if (!l) return
+    const bas = this.niveau === 0 ? 0.6 : 1, pop = this.population.villageois ?? 30, hiver = this.saison === 'hiver'
+    const passants = Math.round(Math.max(4, Math.min(40, pop * 0.3)) * bas)
+    const gardes = Math.round(Math.min(14, this.population.soldats) * bas)
+    this.habitants.peupler({ ...l, travaux: l.travaux.filter(t => !(hiver && t.saisonnier)), passants, gardes })
+  }
+  /** Population civile et nombre de soldats (miliciens, soldats, chevaliers) : combien d'habitants dessiner. */
+  setHabitants(villageois: number | null, soldats: number) {
+    if (this.population.villageois === villageois && this.population.soldats === soldats) return
+    this.population = { villageois, soldats }
+    this.peupler()
+  }
+
+  /* ───────── Photo ───────── */
+  /** Photo de ce qu'on voit, plus grande que l'écran (au moins 1600 pixels de large), avec un bandeau en bas :
+   * titre et légende. Ni l'anneau de sélection ni les cases de placement n'y figurent. */
+  photo(titre: string, legende: string): Promise<Blob | null> {
+    const r = this.renderer, c = r.domElement, pr = r.getPixelRatio(), taille = r.getSize(new THREE.Vector2())
+    r.setPixelRatio(Math.min(2560, Math.max(1600, taille.x * pr)) / taille.x)
+    r.setSize(taille.x, taille.y, false)
+    const anneau = this.anneau.visible, choix = this.placement?.groupe.visible ?? false
+    this.anneau.visible = false
+    if (this.placement) this.placement.groupe.visible = false
+    r.shadowMap.needsUpdate = true
+    r.render(this.scene, this.camera)
+    // copie immédiate : la toile 3D est effacée dès que le navigateur l'affiche
+    const W = c.width, H = c.height, out = document.createElement('canvas')
+    out.width = W; out.height = H
+    const g = out.getContext('2d')!
+    g.drawImage(c, 0, 0)
+    this.anneau.visible = anneau
+    if (this.placement) this.placement.groupe.visible = choix
+    this.redim()
+    // bandeau : un dégradé sombre en bas, le titre et la légende
+    const hb = Math.round(H * 0.22), grad = g.createLinearGradient(0, H - hb, 0, H)
+    grad.addColorStop(0, 'rgba(10,14,20,0)'); grad.addColorStop(1, 'rgba(10,14,20,0.82)')
+    g.fillStyle = grad; g.fillRect(0, H - hb, W, hb)
+    const m = Math.round(H * 0.045), t1 = Math.round(H * 0.07), t2 = Math.round(H * 0.032)
+    g.shadowColor = 'rgba(0,0,0,0.55)'; g.shadowBlur = Math.round(H * 0.008)
+    g.fillStyle = '#ffffff'; g.font = `${t1}px "IM Fell English SC", Georgia, serif`
+    g.fillText(titre, m, H - m - t2 * 1.5)
+    g.fillStyle = 'rgba(255,255,255,0.9)'; g.font = `500 ${t2}px "Alegreya Sans", system-ui, sans-serif`
+    g.fillText(legende, m, H - m)
+    return new Promise(res => out.toBlob(b => res(b), 'image/png'))
   }
 
   /* ───────── Lampadaires ───────── */
@@ -936,6 +1038,7 @@ export class VillageScene {
       col.needsUpdate = true
     }
     if (this.neige) this.neige.visible = s === 'hiver' && !reduit
+    this.peupler()
     this.appliquerHeure(this.heure)
     this.renderer.shadowMap.needsUpdate = true
   }
@@ -1282,6 +1385,7 @@ export class VillageScene {
     // lampadaires : la lanterne s'allume au crépuscule, son halo et la lumière au sol avec elle
     const nuit = Math.min(1, (1 - jour) * 1.3)
     matLanterne.emissiveIntensity = nuit * 3.2
+    this.nuit = nuit
     if (this.lampes) {
       ;(this.lampes.halo.material as THREE.PointsMaterial).opacity = nuit * 0.85
       ;(this.lampes.flaques.material as THREE.MeshBasicMaterial).opacity = nuit * 0.62
@@ -1524,6 +1628,7 @@ export class VillageScene {
     }
 
     this.suivreAutres(dt)
+    this.habitants.update(reduit ? 0 : dt, this.nuit)
     if (!reduit) {
       for (const r of this.rotatifs) r.rotation.z += dt * 0.7
       this.fumees(dt)

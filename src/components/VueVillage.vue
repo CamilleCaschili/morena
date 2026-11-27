@@ -4,7 +4,7 @@ import { store, demo, moi, modifier } from '../logic/store'
 import { rejoindreBalade, type Balade } from '../logic/balade'
 import { normOrdre, prevision, decrireProduction, effetsDe, decrireEffet, cnt, actif, chantiers, toutesRegles, nomRegle, quantiteTxt, nbTxt, jauges, texteRepousses, planDe, figer } from '../logic/regles'
 import { placesLibres, cleInstance, memePlace, horsPlan, type Option, type Place, type Reperee } from '../logic/plan'
-import { saisonDe, dateMin, SAISONS, ORDRE_SAISONS, type Saison } from '../logic/calendrier'
+import { saisonDe, dateMin, dateDe, nomMois, anDe, SAISONS, ORDRE_SAISONS, type Saison } from '../logic/calendrier'
 import { BI, CATS, RES, JAUGES, type CatKey, type JaugeKey } from '../data/catalogue'
 import type { VillageScene, Mode, Selection, Graphismes } from '../three/scene'
 import Joystick from './Joystick.vue'
@@ -39,6 +39,8 @@ async function basculerPleinEcran() {
 const majPlein = () => { pleinEcran.value = pleinCss.value || elementPlein() === cadre.value }
 const echap = (e: KeyboardEvent) => {
   if (e.key === 'Escape' && deplacement.value) { finirDeplacement(); return }
+  if (e.key === 'Escape' && photo.value) { fermerPhoto(); return }
+  if (e.key === 'Escape' && histoire.value != null) { fermerHistoire(); return }
   if (e.key === 'Escape' && pleinCss.value) { pleinCss.value = false; pleinEcran.value = false }
 }
 let scene: VillageScene | null = null
@@ -75,7 +77,66 @@ const v = computed(() => store.village!)
 const ordre = computed(() => normOrdre(v.value.etat))
 const enChantier = computed(() => chantiers(v.value.etat).map(c => c.id))
 const plan = computed(() => planDe(v.value.etat))
-const sigPlan = computed(() => JSON.stringify([plan.value.bat, plan.value.chantiers]))
+/* ── Histoire du village : on le revoit grandir, bâtiment par bâtiment, dans l'ordre où il a été construit ── */
+/** nombre de bâtiments affichés, ou null : le village d'aujourd'hui */
+const histoire = ref<number | null>(null)
+const lecture = ref(false)
+let minuteur = 0
+const ordreVu = computed(() => histoire.value == null ? ordre.value : ordre.value.slice(0, histoire.value))
+const planVu = computed(() => histoire.value == null ? plan.value : { ...plan.value, bat: plan.value.bat.filter(x => x.k < histoire.value!), chantiers: [] })
+const sigPlan = computed(() => JSON.stringify([planVu.value.bat, planVu.value.chantiers]))
+function ouvrirHistoire() {
+  finirDeplacement()
+  if (mode.value === 'balade') basculer('maquette')
+  sel.value = null; scene?.setSelection(null)
+  histoire.value = 1
+  jouerHistoire()
+}
+function jouerHistoire() {
+  if (histoire.value == null) return
+  if (histoire.value >= ordre.value.length) histoire.value = 1
+  lecture.value = true
+  clearInterval(minuteur)
+  minuteur = window.setInterval(() => {
+    if (histoire.value == null || histoire.value >= ordre.value.length) { pauseHistoire(); return }
+    histoire.value++
+  }, 900)
+}
+function pauseHistoire() { lecture.value = false; clearInterval(minuteur) }
+function fermerHistoire() { pauseHistoire(); histoire.value = null }
+
+/* ── Habitants : autant de passants que la population le permet, des gardes selon l'armée ── */
+const soldats = computed(() => Object.values(v.value.etat.armee ?? {}).reduce((t: number, n) => t + (n ?? 0), 0))
+const habitantsVus = computed((): [number | null, number] => {
+  const pop = v.value.etat.villageois
+  // en revoyant l'histoire, le village se peuple à mesure qu'il grandit
+  const k = histoire.value == null ? 1 : histoire.value / Math.max(1, ordre.value.length)
+  return [pop == null ? null : Math.round(pop * k), Math.round(soldats.value * k)]
+})
+watch(habitantsVus, ([p, s]) => scene?.setHabitants(p, s))
+
+/* ── Photo du village, à garder ou à partager ── */
+const photo = ref<{ url: string; nom: string; fichier: File } | null>(null)
+const photoEnCours = ref(false)
+async function photographier() {
+  if (!scene || photoEnCours.value) return
+  photoEnCours.value = true
+  try {
+    const j = v.value.etat.jour, pop = v.value.etat.villageois
+    const legende = [dateDe(j), SAISONS[saison.value], `${ordreVu.value.length} bâtiments`, pop ? `${pop} villageois` : ''].filter(Boolean).join(' · ')
+    const blob = await scene.photo('Morena', legende)
+    if (!blob) return
+    const nom = `morena-${nomMois(j)}-an-${anDe(j)}.png`
+    fermerPhoto()
+    photo.value = { url: URL.createObjectURL(blob), nom, fichier: new File([blob], nom, { type: 'image/png' }) }
+  } finally { photoEnCours.value = false }
+}
+function fermerPhoto() { if (photo.value) URL.revokeObjectURL(photo.value.url); photo.value = null }
+const peutPartager = computed(() => !!photo.value && typeof navigator !== 'undefined' && !!navigator.canShare?.({ files: [photo.value.fichier] }))
+async function partager() {
+  const p = photo.value; if (!p) return
+  try { await navigator.share({ files: [p.fichier], title: 'Morena' }) } catch { /* partage annulé */ }
+}
 
 /* ── Déplacer un bâtiment ou un chantier : on choisit une place libre sur la carte ── */
 const deplacement = ref<{ index: number; id: string; chantier: boolean } | null>(null)
@@ -137,7 +198,8 @@ onMounted(async () => {
       survol.value = { nom, x: x - r.left, y: y - r.top }
     }
     scene.setSaison(saison.value)
-    scene.setVillage(ordre.value, v.value.etat.empl || [], plan.value)
+    scene.setVillage(ordreVu.value, v.value.etat.empl || [], planVu.value)
+    scene.setHabitants(...habitantsVus.value)
     scene.setActif(props.actif)
     if (store.placerChantier != null) { const k = store.placerChantier; store.placerChantier = null; const id = chantiers(v.value.etat)[k]?.id; if (id) deplacer({ index: 100000 + k, id, chantier: true }) }
     // balade à plusieurs : en démo, chaque onglet est un visiteur différent
@@ -164,6 +226,8 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   clearInterval(presence)
+  clearInterval(minuteur)
+  fermerPhoto()
   window.removeEventListener('pagehide', quitter)
   balade?.fermer()
   scene?.dispose()
@@ -172,8 +236,8 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', echap)
 })
 
-watch(() => [ordre.value.join(','), (v.value.etat.empl || []).join(','), sigPlan.value], () => {
-  scene?.setVillage(ordre.value, v.value.etat.empl || [], plan.value)
+watch(() => [ordreVu.value.join(','), (v.value.etat.empl || []).join(','), sigPlan.value], () => {
+  scene?.setVillage(ordreVu.value, v.value.etat.empl || [], planVu.value)
   // le plan a changé (un autre joueur a construit) : on repropose les places encore libres
   proposer()
   if (sel.value && (sel.value.chantier ? enChantier.value[sel.value.index - 100000] : ordre.value[sel.value.index]) !== sel.value.id) { sel.value = null; scene?.setSelection(null) }
@@ -183,6 +247,7 @@ watch(() => v.value.etat.jour, (n, a) => { if (a != null && n > a) scene?.jouerN
 watch(() => props.actif, a => {
   if (!a && mode.value === 'balade') basculer('maquette')
   if (!a && deplacement.value) finirDeplacement()
+  if (!a && histoire.value != null) fermerHistoire()
   if (!a && pleinEcran.value) basculerPleinEcran()
   scene?.setActif(a)
 })
@@ -279,6 +344,8 @@ function montrer(id: string) {
           <option value="basse">Graphismes : basse</option>
         </select>
         <button class="btn small" type="button" @click="basculerNuit">{{ nuit ? 'Voir de jour' : 'Voir de nuit' }}</button>
+        <button v-if="mode === 'maquette' && ordre.length > 1" class="btn small" type="button" :aria-pressed="histoire != null" @click="histoire == null ? ouvrirHistoire() : fermerHistoire()">Histoire du village</button>
+        <button class="btn small" type="button" :disabled="photoEnCours || !!erreur3d" @click="photographier">{{ photoEnCours ? 'Photo…' : 'Photo' }}</button>
         <button class="btn small" type="button" :aria-pressed="pleinEcran" @click="basculerPleinEcran">{{ pleinEcran ? 'Quitter le plein écran' : 'Plein écran' }}</button>
         <button v-if="mode === 'balade'" class="btn small" type="button" @click="basculerVue">{{ troisieme ? 'Vue à la 1re personne' : 'Voir mon personnage' }}</button>
         <span v-if="nbAutres" class="presents">{{ nbAutres }} {{ nbAutres > 1 ? 'autres joueurs' : 'autre joueur' }} en balade</span>
@@ -293,6 +360,20 @@ function montrer(id: string) {
       <div v-if="deplacement" class="placer">
         <span>Survole les cases vertes : le cadre jaune montre la place que prendra <b>{{ BI[deplacement.id]?.nom }}</b>, clique pour l'y poser. Les champs, mines et autres bâtiments de production ont leur place hors des murs.</span>
         <button class="btn small" type="button" @click="finirDeplacement">Annuler</button>
+      </div>
+      <div v-if="histoire != null" class="placer histoire">
+        <button class="btn small" type="button" @click="lecture ? pauseHistoire() : jouerHistoire()">{{ lecture ? 'Pause' : 'Lecture' }}</button>
+        <input v-model.number="histoire" type="range" min="1" :max="ordre.length" step="1" aria-label="Étape de la construction du village" @input="pauseHistoire">
+        <span class="etape"><b>{{ histoire }} / {{ ordre.length }}</b> · {{ BI[ordre[histoire - 1]]?.nom }}</span>
+        <button class="btn small" type="button" @click="fermerHistoire">Aujourd’hui</button>
+      </div>
+      <div v-if="photo" class="photo" role="dialog" aria-label="Photo du village">
+        <img :src="photo.url" alt="Photo du village de Morena">
+        <div class="row">
+          <a class="btn small primary" :href="photo.url" :download="photo.nom">Télécharger</a>
+          <button v-if="peutPartager" class="btn small" type="button" @click="partager">Partager</button>
+          <button class="btn small" type="button" @click="fermerPhoto">Fermer</button>
+        </div>
       </div>
       <div v-if="survol && !sel" class="bulle" :style="{ left: survol.x + 'px', top: survol.y + 'px' }">{{ survol.nom }}</div>
 
@@ -311,7 +392,7 @@ function montrer(id: string) {
         <ul v-if="infos.prod.length" class="prod"><li v-for="p in infos.prod" :key="p">{{ p }}</li></ul>
         <p v-else class="muted" style="margin:0">Ne produit rien.</p>
         <div v-if="infos.texte" class="effet">{{ infos.texte }}</div>
-        <button v-if="sel && !horsPlan(sel.id)" class="btn small" type="button" :disabled="store.enCours" @click="deplacer(sel)">Déplacer</button>
+        <button v-if="sel && !horsPlan(sel.id) && histoire == null" class="btn small" type="button" :disabled="store.enCours" @click="deplacer(sel)">Déplacer</button>
         <div v-for="e in infos.effets" :key="e" class="effet">Effet automatique : {{ e }}</div>
       </aside>
     </div>
@@ -387,6 +468,12 @@ function montrer(id: string) {
 .bulle { position: absolute; transform: translate(12px, -28px); background: rgba(20,24,28,.85); color: #fff; padding: 3px 8px; border-radius: 6px; font-size: .85rem; pointer-events: none; white-space: nowrap }
 .fiche { position: absolute; top: 10px; right: 10px; width: min(320px, calc(100% - 20px)); background: var(--raised); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; box-shadow: 0 10px 30px rgba(0,0,0,.25) }
 .placer { position: absolute; left: 50%; bottom: 40px; transform: translateX(-50%); width: min(560px, calc(100% - 20px)); background: var(--raised); border: 2px solid #e0b100; border-radius: 10px; padding: 10px 12px; display: flex; gap: 10px; align-items: center; box-shadow: 0 10px 30px rgba(0,0,0,.25); font-size: .9rem }
+.histoire input[type=range] { flex: 1; min-width: 80px; accent-color: #b07d12 }
+.histoire .etape { min-width: 0; flex: 0 1 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums }
+.photo { position: absolute; inset: 0; background: rgba(10,14,20,.72); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 16px }
+.photo img { max-width: 100%; max-height: calc(100% - 60px); border-radius: 8px; box-shadow: 0 10px 40px rgba(0,0,0,.5) }
+.photo .row { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center }
+.photo a.btn { text-decoration: none }
 .fiche-hd { display: flex; gap: 8px; justify-content: space-between; align-items: flex-start }
 .nom { font-weight: 800; font-size: 1.05rem; line-height: 1.2 }
 .cat { font-size: .85rem }
