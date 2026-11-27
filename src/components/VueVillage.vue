@@ -3,7 +3,7 @@ import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { store, demo, moi, modifier } from '../logic/store'
 import { rejoindreBalade, type Balade } from '../logic/balade'
 import { normOrdre, prevision, decrireProduction, effetsDe, decrireEffet, cnt, actif, chantiers, toutesRegles, nomRegle, quantiteTxt, nbTxt, jauges, texteRepousses, planDe, figer } from '../logic/regles'
-import { casesLibres, cleInstance, cleCase, dansEnceinte, type Case } from '../logic/plan'
+import { placesLibres, cleInstance, memePlace, horsPlan, type Option, type Place, type Reperee } from '../logic/plan'
 import { saisonDe, dateMin, SAISONS, ORDRE_SAISONS, type Saison } from '../logic/calendrier'
 import { BI, CATS, RES, JAUGES, type CatKey, type JaugeKey } from '../data/catalogue'
 import type { VillageScene, Mode, Selection, Graphismes } from '../three/scene'
@@ -77,29 +77,33 @@ const enChantier = computed(() => chantiers(v.value.etat).map(c => c.id))
 const plan = computed(() => planDe(v.value.etat))
 const sigPlan = computed(() => JSON.stringify([plan.value.bat, plan.value.chantiers]))
 
-/* ── Déplacer un bâtiment ou un chantier : on choisit une case libre sur la carte ── */
+/* ── Déplacer un bâtiment ou un chantier : on choisit une place libre sur la carte ── */
 const deplacement = ref<{ index: number; id: string; chantier: boolean } | null>(null)
+/** le bâtiment ou chantier déplacé, dans le plan : sa place actuelle compte comme libre */
+const repere = (d: { index: number; chantier: boolean }): Reperee => d.chantier ? { k: d.index - 100000, chantier: true } : { k: d.index, chantier: false }
+const proposer = () => { const d = deplacement.value; if (d) scene?.setPlacement(placesLibres(plan.value, d.id, repere(d)), poser) }
 function deplacer(s: { index: number; id: string; chantier?: boolean }) {
   if (mode.value === 'balade') basculer('maquette')
   deplacement.value = { index: s.index, id: s.id, chantier: !!s.chantier }
   sel.value = null; scene?.setSelection(null)
-  scene?.setPlacement(casesLibres(plan.value, s.id), poser)
+  proposer()
 }
 function finirDeplacement() { deplacement.value = null; scene?.setPlacement(null) }
-async function poser(c: Case) {
+async function poser(x: Option) {
   const d = deplacement.value; if (!d) return
   finirDeplacement()
   const nom = BI[d.id]?.nom ?? d.id
+  const place: Place = x.o ? [x.c[0], x.c[1], 1] : [x.c[0], x.c[1]]
   await modifier(e => {
-    if (!casesLibres(planDe(e), d.id).some(x => cleCase(x) === cleCase(c))) return false
     const avant = figer(e)
+    if (!placesLibres(planDe(e), d.id, repere(d)).some(y => memePlace(place, y))) return false
     const o = normOrdre(e), ch = chantiers(e)
     if (d.chantier) {
-      const x = ch[d.index - 100000]; if (x?.id !== d.id) return false
-      x.place = c
+      const y = ch[d.index - 100000]; if (y?.id !== d.id) return false
+      y.place = place
     } else {
       if (o[d.index] !== d.id) return false
-      ;(e.places ||= {})[cleInstance(o, d.index)] = c
+      ;(e.places ||= {})[cleInstance(o, d.index)] = place
     }
     const rep = [...avant, ...figer(e)].filter(id => id !== d.id)
     return [{ type: 'constr', texte: `${d.chantier ? 'Chantier déplacé' : 'Bâtiment déplacé'} : ${nom}.` + texteRepousses(rep) }]
@@ -170,8 +174,8 @@ onBeforeUnmount(() => {
 
 watch(() => [ordre.value.join(','), (v.value.etat.empl || []).join(','), sigPlan.value], () => {
   scene?.setVillage(ordre.value, v.value.etat.empl || [], plan.value)
-  // le plan a changé (un autre joueur a construit) : on repropose les cases encore libres
-  if (deplacement.value) scene?.setPlacement(casesLibres(plan.value, deplacement.value.id), poser)
+  // le plan a changé (un autre joueur a construit) : on repropose les places encore libres
+  proposer()
   if (sel.value && (sel.value.chantier ? enChantier.value[sel.value.index - 100000] : ordre.value[sel.value.index]) !== sel.value.id) { sel.value = null; scene?.setSelection(null) }
 })
 // une nuit passe à chaque nouveau mois
@@ -287,7 +291,7 @@ function montrer(id: string) {
       <p v-else class="aide">Glisse ou A / E pour tourner, pince ou molette pour zoomer, touche un bâtiment pour sa fiche.</p>
 
       <div v-if="deplacement" class="placer">
-        <span>Clique une case verte pour placer <b>{{ BI[deplacement.id]?.nom }}</b>. Les champs, mines et autres bâtiments de production ont leur place hors des murs.</span>
+        <span>Survole les cases vertes : le cadre jaune montre la place que prendra <b>{{ BI[deplacement.id]?.nom }}</b>, clique pour l'y poser. Les champs, mines et autres bâtiments de production ont leur place hors des murs.</span>
         <button class="btn small" type="button" @click="finirDeplacement">Annuler</button>
       </div>
       <div v-if="survol && !sel" class="bulle" :style="{ left: survol.x + 'px', top: survol.y + 'px' }">{{ survol.nom }}</div>
@@ -307,7 +311,7 @@ function montrer(id: string) {
         <ul v-if="infos.prod.length" class="prod"><li v-for="p in infos.prod" :key="p">{{ p }}</li></ul>
         <p v-else class="muted" style="margin:0">Ne produit rien.</p>
         <div v-if="infos.texte" class="effet">{{ infos.texte }}</div>
-        <button v-if="sel && !dansEnceinte(sel.id)" class="btn small" type="button" :disabled="store.enCours" @click="deplacer(sel)">Déplacer</button>
+        <button v-if="sel && !horsPlan(sel.id)" class="btn small" type="button" :disabled="store.enCours" @click="deplacer(sel)">Déplacer</button>
         <div v-for="e in infos.effets" :key="e" class="effet">Effet automatique : {{ e }}</div>
       </aside>
     </div>

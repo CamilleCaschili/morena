@@ -2,12 +2,13 @@ import * as THREE from 'three'
 import { BI, type ShapeOpt } from '../data/catalogue'
 import {
   Fab, construireModele, fusionner, mat, matBraise, matEau, matFenetre, fonce,
-  MURS, TOITS, POUTRE, SOCLE, CHAINE, FER, type MatMur,
+  MURS, TOITS, POUTRE, SOCLE, CHAINE, FER, type MatMur, type Plein,
 } from './batiments'
 
 /* Un modèle propre à chaque bâtiment du catalogue. Les bâtiments sans entrée ici
    retombent sur le modèle générique de leur forme (batiments.ts).
-   Mêmes conventions : unités de modèle, emprise ~±2, façade vers +z. */
+   Mêmes conventions : unités de modèle, emprise ~±2, façade vers +z.
+   Sur le village, chaque bâtiment reçoit en plus le terrain que lui donne sa taille (voir Lot, plus bas). */
 
 const BOIS = 0x7c5533, BOIS_F = 0x5c4128, PAILLE = 0xd8bf6a, TOILE = 0xe9dfc7, OR = 0xd4a83a, CUIR = 0x8a5a3a
 const NOIR = 0x2a241d
@@ -47,6 +48,7 @@ function corps(f: Fab, c: Corps): Info {
   const m = c.mat ?? 'enduit', haut = c.haut ?? 'enduit'
   if (y0 > 0) f.socle(c.w + 0.1, c.d + 0.1, y0, x0, z0)
   f.box(c.w, c.h1, c.d, MURS[m], x0, y0, z0); habiller(f, m, c.w, c.h1, c.d, y0, x0, z0)
+  f.plein(x0, z0, c.w + 0.1, c.d + 0.1)
   const y1 = y0 + c.h1
   let yt = y1, dd = c.d
   if (c.h2) {
@@ -1039,19 +1041,561 @@ const MODELES: Record<string, Modele> = {
   },
 }
 
-/** Modèle du bâtiment `id` : dédié s'il existe, sinon modèle générique de sa forme. */
-export function construireBatiment(id: string, seed = 0): THREE.Group {
-  const b = BI[id]
-  const m = MODELES[id]
-  if (!b) return new THREE.Group()
-  if (!m) return construireModele(b.shape, b.opt, seed)
+/* ───────── Bâtiments à la taille de leur terrain ─────────
+   Le tableur du MJ donne une taille à chaque bâtiment (plan.ts) ; la scène passe ici son terrain, en unités
+   du modèle (1 unité = 1,6 m), façade vers +z, centré sur l'origine. Les grands bâtiments et les cultures sont
+   dessinés pour leur terrain, portes à hauteur d'homme ; les autres gardent leur modèle, ajusté au terrain,
+   avec une cour autour. */
+export interface Lot { w: number; d: number }
+type ModeleTerrain = (f: Fab, o: ShapeOpt, rnd: Rnd, lot: Lot) => void
+
+/** n positions espacées de pas, centrées sur 0 */
+const rangee = (n: number, pas: number) => Array.from({ length: n }, (_, k) => (k - (n - 1) / 2) * pas)
+/** positions réparties sur une longueur L (environ tous les pas), sauf autour des x de « sauf » */
+function travees(L: number, pas: number, sauf: number[] = [], ecart = 0.6) {
+  const n = Math.max(1, Math.floor(L / pas))
+  return rangee(n, L / n).filter(x => sauf.every(s => Math.abs(x - s) > ecart))
+}
+/** muret ou haie le long d'un segment horizontal ou vertical, avec sa partie pleine */
+function muret(f: Fab, x0: number, z0: number, x1: number, z1: number, h: number, c: number, ep = 0.3) {
+  const L = Math.hypot(x1 - x0, z1 - z0)
+  if (L < 0.05) return
+  const horiz = Math.abs(z1 - z0) < Math.abs(x1 - x0)
+  f.box(horiz ? L : ep, h, horiz ? ep : L, c, (x0 + x1) / 2, 0, (z0 + z1) / 2)
+  f.plein((x0 + x1) / 2, (z0 + z1) / 2, horiz ? L : ep, horiz ? ep : L)
+}
+/** meule de foin */
+function meule(f: Fab, x: number, z: number, s = 1) {
+  f.cyl(0.55 * s, 0.6 * s, 0.7 * s, PAILLE, x, 0, z, 9)
+  f.cone(0.62 * s, 0.7 * s, PAILLE, x, 0.7 * s, z, 9, 0)
+}
+/** abreuvoir */
+function abreuvoir(f: Fab, x: number, z: number, rot = 0) {
+  f.sous(x, 0, z, rot, a => { a.box(1.0, 0.3, 0.32, BOIS_F, 0, 0, 0); a.box(0.9, 0.03, 0.24, matEau, 0, 0.27, 0) })
+}
+
+const TERRAINS: Record<string, ModeleTerrain> = {
+  conseil(f, _o, _r, lot) {
+    // grande halle de pierre à deux niveaux sur la largeur du terrain, pavillon central sous un beffroi,
+    // arcades au rez-de-chaussée ; devant, un parvis avec perron, drapeaux et bancs
+    const W = Math.min(lot.w - 0.6, 12.5), D = Math.min(lot.d - 1.9, 3.4), z0 = -lot.d / 2 + 0.3 + D / 2
+    const baies = travees(W - 0.8, 0.85, [0], 1.6)
+    const i = corps(f, { w: W, d: D, h1: 2.0, h2: 1.6, j: 0, mat: 'pierre', haut: 'pierre', toit: TOITS.bleu, hr: 1.7, forme: 'croupe', z: z0, porte: null, fen2: baies, chem: [-W / 2 + 1.0, -0.5] })
+    for (const x of baies) f.arche(x, i.y0, i.zf + 0.01, 0.46, 0.8, 0.03, NOIR)
+    // pavillon central en avant-corps, plus haut
+    const pw = 2.6, pd = D + 0.6, pz = z0 + 0.3, ph = 4.4
+    f.box(pw, ph, pd, MURS.pierre, 0, i.y0, pz); f.chainage(pw, ph, pd, i.y0, 0, pz); f.plein(0, pz, pw, pd)
+    const zp = pz + pd / 2
+    f.porte(0, zp + 0.01, 0.95, 1.75, 'z', i.y0)
+    f.box(1.2, 0.08, 0.4, CHAINE, 0, i.y1 + 0.25, zp + 0.18)
+    for (const s of [-1, 1]) f.box(0.05, 0.4, 0.05, FER, s * 0.55, i.y1 + 0.33, zp + 0.36)
+    f.baie(0, i.y1 + 0.45, zp + 0.01, 0.5, 0.75)
+    for (const s of [-1, 1]) f.baie(s * 0.85, i.y1 + 0.5, zp + 0.01, 0.36, 0.6)
+    f.arche(0, i.y0 + ph - 0.9, zp + 0.02, 0.5, 0.15, 0.03, matFenetre)
+    const yt = i.y0 + ph
+    f.box(pw + 0.2, 0.14, pd + 0.2, CHAINE, 0, yt - 0.05, pz)
+    f.croupe(pw + 0.4, pd + 0.4, 1.6, TOITS.bleu, 0, yt + 0.09, pz)
+    // beffroi au faîte du pavillon
+    const yb = yt + 0.9
+    f.box(1.0, 1.2, 1.0, MURS.pierre, 0, yb, pz)
+    for (const s of [-1, 1]) { f.arche(0, yb + 0.3, pz + s * 0.51, 0.4, 0.35, 0.03, NOIR); f.arche(s * 0.51, yb + 0.3, pz, 0.4, 0.35, 0.03, NOIR, 'x') }
+    f.cyl(0.08, 0.16, 0.26, OR, 0, yb + 0.35, pz, 8)
+    f.pyr(1.3, 1.3, TOITS.bleu, 0, yb + 1.2, pz)
+    f.boule(0.09, OR, 0, yb + 2.55, pz)
+    // perron et parvis
+    for (let k = 0; k < 3; k++) f.box(2.2 - k * 0.3, 0.1, 0.3, CHAINE, 0, k * 0.1, zp + 0.15 + (2 - k) * 0.3)
+    for (const s of [-1, 1]) drapeauMat(f, s * 2.1, zp + 0.9, 3.2, s < 0 ? TOITS.bleu : 0xc9a34a)
+    for (const s of [-1, 1]) { bancPierre(f, s * (W / 2 - 1.4), lot.d / 2 - 0.45); lanterne(f, s * (pw / 2 + 0.3), i.y0 + 1.9, i.zf) }
+  },
+  chapelle(f, _o, rnd, lot) {
+    // église de village : nef à contreforts, chevet arrondi, clocher-porche à flèche ;
+    // dessinée le long de x, façade en +x, puis tournée pour regarder la rue
+    f.sous(0, 0, 0, -Math.PI / 2, a => {
+      const L = lot.d, l = lot.w, tw = 1.8, y0 = 0.25, h = 2.9
+      const nw = Math.min(l - 1.4, 3.3), nl = Math.min(L - tw - 1.2 - nw / 2, 9.5)
+      const xf = L / 2 - 0.5 - tw, nx = xf - nl / 2
+      a.socle(nl + 0.1, nw + 0.1, y0, nx)
+      a.box(nl, h, nw, MURS.pierre, nx, y0, 0); a.chainage(nl, h, nw, y0, nx); a.plein(nx, 0, nl, nw)
+      a.toit(nl + 0.3, nw + 0.6, 2.2, TOITS.ardoise, nx, y0 + h, 0, MURS.pierre, nl)
+      for (const x of travees(nl - 0.6, 1.35)) for (const s of [-1, 1]) {
+        a.fenetre(nx + x, y0 + 0.9, s * (nw / 2 + 0.01), 0.26, 1.05)
+        a.cone(0.13, 0.24, 0x3a3226, nx + x, y0 + 1.95, s * (nw / 2 + 0.01), 3, Math.PI / 2)
+      }
+      for (const x of travees(nl, 1.35).map(x => x + 0.68).filter(x => x < nl / 2 - 0.2)) for (const s of [-1, 1]) {
+        a.box(0.26, 1.6, 0.34, MURS.pierre, nx + x, 0, s * (nw / 2 + 0.17))
+        a.box(0.26, 0.7, 0.2, MURS.pierre, nx + x, 1.6, s * (nw / 2 + 0.1))
+      }
+      // chevet en demi-cercle
+      const xa = nx - nl / 2
+      a.cyl(nw / 2, nw / 2 + 0.05, h + y0, MURS.pierre, xa, 0, 0, 12); a.plein(xa - nw / 4, 0, nw / 2, nw)
+      a.cone(nw / 2 + 0.3, 1.7, TOITS.ardoise, xa, y0 + h, 0, 12, 0)
+      for (const z of [-0.6, 0.6]) a.fenetre(xa - nw / 2 * 0.8, y0 + 0.9, z, 0.22, 0.9, 'x')
+      // clocher-porche
+      const tx = xf + tw / 2, th = 6.0
+      a.box(tw + 0.16, 0.45, tw + 0.16, SOCLE, tx, 0, 0)
+      a.box(tw, th, tw, MURS.pierre, tx, 0, 0); a.chainage(tw, th - 0.45, tw, 0.45, tx); a.plein(tx, 0, tw, tw)
+      for (const s of [-1, 1]) {
+        a.arche(tx, th - 1.2, s * (tw / 2 + 0.01), 0.46, 0.6, 0.04, 0x221d18)
+        a.arche(tx + s * (tw / 2 + 0.01), th - 1.2, 0, 0.46, 0.6, 0.04, 0x221d18, 'x')
+      }
+      a.meurtriere(tx + tw / 2 + 0.01, th - 2.6, 0, 'x')
+      a.box(tw + 0.24, 0.18, tw + 0.24, CHAINE, tx, th, 0)
+      a.cone(tw * 0.74, 4.2, TOITS.ardoise, tx, th + 0.18, 0, 8, Math.PI / 8)
+      a.piece(0.06, 0.6, 0.06, 0xc9a34a, tx, th + 4.6, 0); a.piece(0.34, 0.06, 0.06, 0xc9a34a, tx, th + 4.7, 0)
+      a.porte(tx + tw / 2 + 0.01, 0, 0.75, 1.6, 'x')
+      for (let k = 0; k < 2; k++) a.box(0.3, 0.1, 1.4 - k * 0.3, CHAINE, tx + tw / 2 + 0.3 - k * 0.15, k * 0.1, 0)
+      // deux ifs de part et d'autre
+      for (const s of [-1, 1]) { a.cone(0.45, 1.9, 0x24452f, tx + tw / 2 + 0.6, 0.3, s * (tw / 2 + 0.7), 7, 0); a.cyl(0.07, 0.09, 0.35, 0x4a3222, tx + tw / 2 + 0.6, 0, s * (tw / 2 + 0.7), 5) }
+      if (rnd(3) > 0.5) bancPierre(a, nx + nl / 4, nw / 2 + 0.9)
+    })
+  },
+  ecole(f, _o, rnd, lot) {
+    // longue maison d'école à étage, entrée sur le pignon côté rue sous un clocheton ;
+    // au fond, la cour de récréation fermée d'une barrière ; dessinée le long de x puis tournée
+    f.sous(0, 0, 0, -Math.PI / 2, a => {
+      const L = lot.d, l = lot.w
+      const bw = Math.min(L * 0.62, 8.5), bd = Math.min(l - 1.4, 3.4), bx = L / 2 - 0.3 - bw / 2
+      const i = corps(a, { w: bw, d: bd, h1: 1.8, h2: 1.4, j: 0.15, mat: 'enduit', toit: TOITS.bleu, hr: 1.8, x: bx, porte: 0, entree: 'x', fen: [-0.95, 0.95], fen2: [-0.75, 0, 0.75] })
+      for (const x of travees(bw - 1.0, 1.0)) for (const s of [-1, 1]) {
+        a.croisee(bx + x, i.y0 + 0.6, s * (bd / 2 + 0.01), 0.36, 0.55)
+        a.croisee(bx + x, i.y1 + 0.4, s * (i.dd / 2 + 0.01), 0.34, 0.55)
+      }
+      // clocheton sur le faîtage, côté rue
+      const xc = bx + bw / 2 - 0.5, yc = i.yt + i.hr - 0.3
+      a.box(0.6, 0.8, 0.6, MURS.enduit, xc, yc, 0)
+      a.arche(xc + 0.31, yc + 0.2, 0, 0.3, 0.25, 0.02, NOIR, 'x'); a.arche(xc, yc + 0.2, 0.31, 0.3, 0.25, 0.02, NOIR)
+      a.cyl(0.06, 0.13, 0.18, OR, xc, yc + 0.25, 0, 8)
+      a.pyr(0.85, 0.8, TOITS.bleu, xc, yc + 0.8, 0)
+      // auvent d'entrée
+      for (const s of [-1, 1]) a.box(0.08, 1.4, 0.08, BOIS, bx + bw / 2 + 0.75, 0, s * 0.55)
+      a.piece(0.9, 0.06, 1.4, TOITS.bleu, bx + bw / 2 + 0.4, i.y0 + 1.45, 0).rotation.z = -0.3
+      // cour de récréation
+      const cx0 = -L / 2 + 0.25, cx1 = bx - bw / 2 - 0.3
+      if (cx1 - cx0 > 1.5) {
+        cloture(a, cx0, -l / 2 + 0.25, cx1, l / 2 - 0.25)
+        a.arbre((cx0 + cx1) / 2, -l / 4, 1.1, 0x5a8a4b)
+        for (const z of [l / 4]) a.box(1.2, 0.06, 0.3, BOIS, (cx0 + cx1) / 2, 0.4, z)
+        a.box(0.06, 0.4, 0.06, BOIS_F, (cx0 + cx1) / 2 - 0.5, 0, l / 4); a.box(0.06, 0.4, 0.06, BOIS_F, (cx0 + cx1) / 2 + 0.5, 0, l / 4)
+        a.box(0.9, 0.6, 0.06, 0x2f3b33, cx1 - 0.6, 0.5, 0); a.box(0.06, 1.1, 0.06, BOIS_F, cx1 - 0.6, 0, -0.03)
+      }
+      if (rnd(2) > 0.3) a.arbre(bx + bw / 2 + 0.6, l / 2 - 0.5, 0.75)
+    })
+  },
+  auberge(f, _o, rnd, lot) {
+    // auberge : corps de logis à étage et, accolée, l'écurie des voyageurs ; terrasse et charrette devant
+    const W = lot.w - 0.4, D = Math.min(lot.d - 1.9, 3.6), z0 = -lot.d / 2 + 0.3 + D / 2
+    const wl = Math.min(W * 0.58, 7.2), we = Math.min(W - wl - 0.15, 5.5)
+    const xl = -W / 2 + wl / 2, xe = W / 2 - we / 2
+    const i = corps(f, { w: wl, d: D, h1: 1.8, h2: 1.6, j: 0.18, mat: 'pierre', toit: TOITS.rouge, hr: 2.0, x: xl, z: z0, porte: -0.4, pw: 0.75, ph: 1.5,
+      fen: travees(wl - 0.8, 1.0, [-0.4], 0.7), fen2: travees(wl - 0.6, 0.85), chem: [wl / 2 - 0.8, -0.5] })
+    panneau(f, xl - wl / 2 + 0.6, i.y0 + 1.7, i.zf, 0x6b2e1e, (x, y, z) => f.boule(0.1, OR, x, y, z))
+    lanterne(f, xl + 0.4, i.y0 + 1.4, i.zf)
+    // écurie : stalles ouvertes sous un toit de chaume
+    const de = D - 0.3, ze = z0 - 0.15
+    const ie = corps(f, { w: we, d: de, h1: 1.6, mat: 'bois', toit: TOITS.chaume, hr: 1.5, x: xe, z: ze, porte: null })
+    const stalles = travees(we - 0.5, 1.05)
+    for (const x of stalles) { f.box(0.62, 0.7, 0.05, BOIS_F, xe + x, ie.y0, ie.zf + 0.02); f.box(0.62, 0.55, 0.04, NOIR, xe + x, ie.y0 + 0.75, ie.zf + 0.01) }
+    for (const [k, x] of stalles.slice(0, 3).entries()) animal(f, xe + x, ie.zf + 0.8, -Math.PI / 2 + (k - 1) * 0.25, 'cheval', [0x6b4423, 0x3d2a1b, 0xa8a098][k])
+    botte(f, xe + we / 2 - 0.4, ie.zf + 0.5); botte(f, xe + we / 2 - 0.4, ie.zf + 0.9); botte(f, xe + we / 2 - 0.4, ie.zf + 0.7, 0.3, 0.2)
+    abreuvoir(f, xe - 0.4, lot.d / 2 - 0.45)
+    // terrasse : tables et tonneaux
+    for (const x of travees(wl - 1.2, 1.7)) tablee(f, xl + x, lot.d / 2 - 0.7)
+    f.tonneau(xl - wl / 2 + 0.3, i.zf + 0.45); f.tonneau(xl - wl / 2 + 0.3, i.zf + 0.9); f.tonneau(xl - wl / 2 + 0.3, i.zf + 0.68, 0.5, rnd(1) > 0.5)
+    charrette(f, xe + we / 2 - 1.0, lot.d / 2 - 0.55, Math.PI + 0.2, 0x9a7a52)
+  },
+  comptoir(f, _o, rnd, lot) {
+    // comptoir de commerce : maison du marchand sur la rue, grand entrepôt au fond,
+    // cour fermée d'un mur avec son portail ; caisses, sacs, balance et charrettes dans la cour
+    const W = lot.w - 0.3, D = lot.d - 0.3
+    const mw = Math.min(W * 0.55, 6.8), md = 3.4, mx = -W / 2 + mw / 2, mz = D / 2 - md / 2
+    const i = corps(f, { w: mw, d: md, h1: 1.9, h2: 1.4, j: 0.15, mat: 'pierre', toit: TOITS.vert, hr: 1.7, x: mx, z: mz, porte: -mw / 2 + 0.7, fen2: travees(mw - 0.6, 0.85), chem: [mw / 2 - 0.7, -0.4] })
+    for (const x of travees(mw - 2.2, 1.1).map(x => x + 0.5)) {
+      f.arche(mx + x, i.y0 + 0.3, i.zf + 0.01, 0.7, 0.7, 0.03, NOIR)
+      f.box(0.78, 0.07, 0.4, BOIS, mx + x, i.y0 + 0.5, i.zf + 0.2)
+      for (const [u, c] of [[-0.2, 0xc04a3a], [0, 0xd3a03a], [0.2, 0x5a7a9a]] as const) f.box(0.14, 0.1, 0.14, c, mx + x + u, i.y0 + 0.57, i.zf + 0.2)
+    }
+    auvent(f, mx + 0.5, i.y0 + 1.7, i.zf, mw - 1.6, 0.7, TOITS.vert)
+    // entrepôt au fond, sur toute la largeur
+    const ew = W - 0.4, ed = Math.min(3.6, D * 0.32), ez = -D / 2 + ed / 2
+    const ie = corps(f, { w: ew, d: ed, h1: 2.4, mat: 'bois', toit: TOITS.ardoise, hr: 1.8, z: ez, porte: null })
+    for (const x of [-ew / 4, ew / 4]) {
+      f.box(1.4, 1.8, 0.06, BOIS_F, x, ie.y0, ie.zf + 0.02)
+      for (const s of [-1, 1]) f.piece(0.04, 2.2, 0.08, POUTRE, x, ie.y0 + 0.9, ie.zf + 0.06).rotation.z = s * 0.66
+    }
+    f.box(0.9, 0.9, 0.5, MURS.bois, 0, ie.yt - 0.3, ie.zf - 0.2)
+    f.gable(0.9, 1.0, 0.45, TOITS.ardoise, 0, ie.yt + 0.6, ie.zf - 0.15, MURS.bois, Math.PI / 2)
+    f.piece(0.12, 0.12, 1.0, POUTRE, 0, ie.yt + 0.55, ie.zf + 0.3)
+    f.box(0.01, 1.0, 0.01, 0x3a2a1a, 0, ie.yt - 0.45, ie.zf + 0.75); f.caisse(0, ie.zf + 0.75, ie.yt - 0.85, 0.35)
+    // mur de la cour et portail
+    const mh = 1.0, xd = mx + mw / 2 + 0.1
+    muret(f, -W / 2, ez + ed / 2, -W / 2, mz - md / 2, mh, MURS.pierre)
+    muret(f, W / 2, ez + ed / 2, W / 2, D / 2, mh, MURS.pierre)
+    const xp = (xd + W / 2) / 2
+    muret(f, xd, D / 2, xp - 0.9, D / 2, mh, MURS.pierre); muret(f, xp + 0.9, D / 2, W / 2, D / 2, mh, MURS.pierre)
+    for (const s of [-1, 1]) { f.box(0.4, 1.5, 0.4, MURS.pierre, xp + s * 0.95, 0, D / 2); f.boule(0.14, CHAINE, xp + s * 0.95, 1.6, D / 2) }
+    // la cour
+    const cz0 = ez + ed / 2 + 0.6, cz1 = mz - md / 2 - 0.3
+    for (const [x, z] of [[0.3, 0.2], [0.65, 0.35], [0.35, 0.55]]) f.caisse(-W / 2 + 0.6 + x, cz0 + z)
+    f.caisse(-W / 2 + 0.75, cz0 + 0.4, 0.36, 0.3)
+    for (const [x, z] of [[0.2, 0.0], [0.5, 0.15], [0.3, 0.3]]) sac(f, W / 2 - 1.0 + x, cz0 + 0.3 + z)
+    f.tonneau(W / 2 - 0.5, (cz0 + cz1) / 2); f.tonneau(W / 2 - 0.5, (cz0 + cz1) / 2 + 0.45)
+    charrette(f, 0.6, (cz0 + cz1) / 2 + 0.4, 0.3, 0xc9b48a, true)
+    if (cz1 - cz0 > 3) charrette(f, -1.2, (cz0 + cz1) / 2 - 0.9, -0.4, 0x9a7a52)
+    f.box(0.06, 0.8, 0.06, FER, xp - 1.6, 0, D / 2 - 0.9); f.piece(0.6, 0.03, 0.03, FER, xp - 1.6, 0.8, D / 2 - 0.9)
+    for (const s of [-1, 1]) f.cyl(0.1, 0.08, 0.03, OR, xp - 1.6 + s * 0.28, 0.55, D / 2 - 0.9, 8)
+    if (rnd(4) > 0.4) f.arbre(-W / 2 + 1.0, cz1 - 0.6, 0.9)
+  },
+  forge(f, _o, _r, lot) {
+    // logis du forgeron en pierre et, accolée, la forge ouverte : foyer et hotte contre le mur du fond,
+    // enclume, soufflet, baquet de trempe ; tas de charbon et barres de fer dans la cour
+    const W = lot.w - 0.3, D = Math.min(lot.d - 1.1, 3.6), z0 = -lot.d / 2 + 0.3 + D / 2
+    const lw = Math.min(W * 0.45, 4.2), lx = -W / 2 + lw / 2
+    corps(f, { w: lw, d: D, h1: 1.9, h2: 1.2, j: 0.12, mat: 'pierre', haut: 'enduit', toit: TOITS.ardoise, hr: 1.7, x: lx, z: z0, porte: lw / 2 - 0.65, fen: [-lw / 2 + 0.7], fen2: travees(lw - 0.6, 0.85), chem: [-lw / 2 + 0.6, -0.4] })
+    const fw = Math.min(W - lw - 0.2, 5.5), fx = lx + lw / 2 + 0.1 + fw / 2, fd = D
+    for (const x of [fx - fw / 2 + 0.08, fx + fw / 2 - 0.08]) f.box(0.16, 2.2, 0.16, POUTRE, x, 0, z0 + fd / 2 - 0.1)
+    f.box(fw, 2.0, 0.24, MURS.pierre, fx, 0, z0 - fd / 2 + 0.12); f.plein(fx, z0 - fd / 2 + 0.12, fw, 0.3)
+    f.box(0.24, 2.0, fd, MURS.pierre, fx + fw / 2 - 0.12, 0, z0); f.plein(fx + fw / 2 - 0.12, z0, 0.3, fd)
+    f.toit(fw + 0.3, fd + 0.5, 1.3, TOITS.ardoise, fx, 2.2, z0, MURS.pierre)
+    // foyer, hotte et cheminée
+    const hx = fx - fw / 4, hz = z0 - fd / 2 + 0.65
+    f.box(1.1, 0.75, 0.9, SOCLE, hx, 0, hz); f.box(0.85, 0.06, 0.65, matBraise, hx, 0.75, hz); f.plein(hx, hz, 1.1, 0.9)
+    f.box(1.1, 0.7, 0.9, SOCLE, hx, 1.55, hz - 0.05); f.cheminee(hx, 2.25, hz - 0.15, 2.0)
+    f.box(0.55, 0.25, 0.35, CUIR, hx + 0.85, 0.55, hz)
+    f.smoke.push(new THREE.Vector3(hx, 0.9, hz))
+    // enclume, trempe, râtelier d'outils
+    f.box(0.32, 0.5, 0.32, BOIS_F, hx, 0, hz + 1.1); f.box(0.5, 0.15, 0.22, FER, hx, 0.5, hz + 1.1); f.cone(0.08, 0.22, FER, hx + 0.33, 0.53, hz + 1.1, 4).rotation.z = -Math.PI / 2
+    f.cyl(0.32, 0.28, 0.42, BOIS_F, fx + fw / 4, 0, hz + 0.1, 10); f.cyl(0.28, 0.28, 0.02, matEau, fx + fw / 4, 0.41, hz + 0.1, 10)
+    rateliers(f, fx + fw / 4, z0 - fd / 2 + 0.35, 4)
+    // charbon et fer dans la cour
+    f.dome(0.6, 0x2e2a26, fx + fw / 2 - 1.0, 0, lot.d / 2 - 0.6, 8)
+    for (let k = 0; k < 4; k++) f.box(1.3, 0.06, 0.06, FER, -W / 2 + 1.2, 0.05 + (k % 2) * 0.06, lot.d / 2 - 0.5 - k * 0.09)
+    f.tonneau(fx - fw / 2 + 0.3, lot.d / 2 - 0.5)
+  },
+  cimetiere(f, _o, rnd, lot) {
+    // enclos de pierre sur tout le terrain, portail sur la rue ; tombes en rangées de part et d'autre
+    // de l'allée, calvaire au fond, ifs dans les coins
+    const W = lot.w - 0.2, D = lot.d - 0.2, mh = 0.55
+    muret(f, -W / 2, -D / 2, W / 2, -D / 2, mh, MURS.pierre, 0.25)
+    for (const s of [-1, 1]) muret(f, s * W / 2, -D / 2, s * W / 2, D / 2, mh, MURS.pierre, 0.25)
+    for (const s of [-1, 1]) {
+      muret(f, s * 0.75, D / 2, s * W / 2, D / 2, mh, MURS.pierre, 0.25)
+      f.box(0.32, 1.15, 0.32, MURS.pierre, s * 0.6, 0, D / 2); f.boule(0.13, CHAINE, s * 0.6, 1.27, D / 2)
+    }
+    const rangs = travees(D - 2.2, 1.0).map(z => z - 0.2)
+    let k = 0
+    for (const z of rangs) for (const x of travees(W - 0.8, 0.8, [0], 0.7)) {
+      if (rnd(k++) < 0.18) continue
+      if (rnd(k + 50) > 0.45) f.arche(x, 0, z, 0.32, 0.3, 0.08, 0x9b968a)
+      else { f.box(0.07, 0.7, 0.07, 0x9b968a, x, 0, z); f.piece(0.32, 0.07, 0.07, 0x9b968a, x, 0.5, z) }
+      f.box(0.32, 0.05, 0.55, 0x6f6447, x, 0, z + 0.35).castShadow = false
+    }
+    // calvaire au fond de l'allée
+    const zc = -D / 2 + 0.8
+    f.box(0.7, 0.2, 0.7, SOCLE, 0, 0, zc); f.box(0.45, 0.2, 0.45, SOCLE, 0, 0.2, zc)
+    f.box(0.13, 2.0, 0.13, MURS.pierre, 0, 0.4, zc); f.piece(0.7, 0.13, 0.13, MURS.pierre, 0, 2.0, zc)
+    for (const s of [-1, 1]) { f.cone(0.5, 2.1, 0x24452f, s * (W / 2 - 0.6), 0.3, -D / 2 + 0.6, 7, 0); f.cyl(0.08, 0.1, 0.4, 0x4a3222, s * (W / 2 - 0.6), 0, -D / 2 + 0.6, 5) }
+  },
+  theatre(f, _o, _r, lot) {
+    // théâtre de plein air : estrade couverte au fond, décor et rideaux, mâts à bannières ;
+    // les bancs du public font face à la scène, côté rue
+    const W = lot.w - 0.3, D = lot.d - 0.3
+    const sw = Math.min(W * 0.72, 6.8), sd = 2.3, sz = -D / 2 + sd / 2, sh = 0.75
+    f.box(sw, sh, sd, BOIS, 0, 0, sz); f.plein(0, sz, sw, sd)
+    for (const x of travees(sw, 0.5)) f.box(0.03, 0.01, sd, BOIS_F, x, sh, sz)
+    f.box(sw, 0.55, 0.04, 0x8a2a2a, 0, 0.1, sz + sd / 2 + 0.02)
+    for (const s of [-1, 1]) for (let k = 0; k < 3; k++) f.box(0.7, 0.25, 0.3, BOIS_F, s * (sw / 2 - 0.5), k * 0.25, sz + sd / 2 + 0.2 + (2 - k) * 0.3)
+    // décor du fond et rideaux
+    const zd = sz - sd / 2 + 0.08
+    f.box(sw, 2.6, 0.1, 0x5a3a2a, 0, sh, zd)
+    for (const s of [-1, 1]) { f.box(sw * 0.22, 2.3, 0.06, 0xa8302a, s * (sw / 2 - sw * 0.11), sh, zd + 0.1); f.box(0.1, 2.3, 0.08, OR, s * (sw / 2 - sw * 0.22), sh, zd + 0.12) }
+    f.box(sw * 0.5, 1.4, 0.05, 0x3f6c96, 0, sh + 0.5, zd + 0.08)
+    f.box(sw + 0.2, 0.3, 0.14, 0x8a2a2a, 0, sh + 2.45, zd + 0.1)
+    // toit de toile au-dessus de la scène
+    for (const s of [-1, 1]) { f.box(0.14, sh + 2.9, 0.14, POUTRE, s * (sw / 2 - 0.07), 0, sz + sd / 2 - 0.1); f.box(0.14, sh + 2.9, 0.14, POUTRE, s * (sw / 2 - 0.07), 0, zd) }
+    const n = 7
+    for (let k = 0; k < n; k++) { const b = f.piece(sw / n, 0.05, sd + 0.3, k % 2 ? TOILE : 0xa8302a, -sw / 2 + (k + 0.5) * sw / n, sh + 2.95, sz); b.rotation.x = -0.12 }
+    for (const s of [-1, 1]) drapeauMat(f, s * (sw / 2 + 0.4), sz + sd / 2, 3.8, s < 0 ? 0xa8302a : 0xd4a02a)
+    // bancs du public, une allée au milieu
+    for (let z = sz + sd / 2 + 1.1; z < D / 2 - 0.3; z += 0.85) for (const s of [-1, 1]) {
+      const bw = Math.min(sw / 2 - 0.5, 2.6), bx = s * (0.45 + bw / 2)
+      f.box(bw, 0.08, 0.28, BOIS, bx, 0.38, z)
+      for (const u of [-1, 1]) f.box(0.07, 0.38, 0.22, BOIS_F, bx + u * (bw / 2 - 0.15), 0, z)
+    }
+  },
+  scierie(f, _o, rnd, lot) {
+    // hangar ouvert sur poteaux, scie de long sur son chevalet ; grumes et planches empilées dans la cour
+    const W = lot.w - 0.3, D = lot.d - 0.3
+    const hw = Math.min(W * 0.55, 6.2), hd = Math.min(D - 1.6, 3.2), hx = -W / 2 + hw / 2, hz = -D / 2 + hd / 2
+    for (const x of [-hw / 2 + 0.08, hw / 2 - 0.08, ...travees(hw - 1.6, 1.8)]) for (const z of [hz - hd / 2 + 0.08, hz + hd / 2 - 0.08]) f.box(0.15, 2.0, 0.15, POUTRE, hx + x, 0, z)
+    f.toit(hw + 0.3, hd + 0.6, 1.2, TOITS.chaume, hx, 2.0, hz, POUTRE)
+    f.box(hw * 0.7, 0.42, 0.42, BOIS_F, hx, 0, hz)
+    const t = f.cyl(0.2, 0.2, hw * 0.65, 0x7c5533, hx, 0, hz, 8); t.rotation.z = Math.PI / 2; t.position.y = 0.62
+    for (const x of [-0.25, 0.25]) f.box(0.09, 1.8, 0.09, BOIS, hx + x, 0, hz)
+    f.box(0.6, 0.09, 0.09, BOIS, hx, 1.75, hz); f.box(0.02, 1.15, 0.06, 0xb9bcc0, hx, 0.55, hz)
+    f.plein(hx, hz, hw * 0.7, 0.5)
+    // grumes, planches, sciure
+    const yx = hx + hw / 2 + 0.6
+    rondins(f, (yx + W / 2) / 2, -D / 2 + 0.9, 4, Math.max(1, Math.min(2.4, W / 2 - yx - 0.4)))
+    rondins(f, (yx + W / 2) / 2, 0.6, 3, 2.0)
+    planches(f, hx - hw / 4, D / 2 - 0.5, 6); planches(f, hx + hw / 4, D / 2 - 0.5, 4)
+    f.boule(0.55, 0xd8c08a, hx + hw / 4, -0.05, hz + hd / 2 + 0.5).scale.set(1.3, 0.45, 1)
+    charrette(f, W / 2 - 1.0, D / 2 - 0.7, Math.PI * 0.85, 0x7c5533)
+    if (rnd(2) > 0.4) f.sapin(-W / 2 + 0.5, D / 2 - 0.5, 1.1)
+  },
+  elevage(f, _o, rnd, lot) { ferme(f, rnd, lot, false) },
+  elevage_ext(f, _o, rnd, lot) { ferme(f, rnd, lot, true) },
+}
+
+/** Ferme d'élevage : grange et logis sur le devant autour de la cour ; derrière, prés clos de barrières
+ * où paissent vaches et moutons, porcherie, mare. ext : élevage extensif, surtout des prés. */
+function ferme(f: Fab, rnd: Rnd, lot: Lot, ext: boolean) {
+  const W = lot.w - 0.3, D = lot.d - 0.3
+  // grange (avant gauche) et logis (avant droit)
+  const gw = Math.min(W * 0.32, 8.5), gd = 4.4, gx = -W / 2 + gw / 2 + 0.6, gz = D / 2 - gd / 2 - 1.4
+  const g = corps(f, { w: gw, d: gd, h1: 2.4, mat: 'bois', toit: TOITS.chaume, hr: 2.6, x: gx, z: gz, porte: null })
+  f.box(2.2, 2.0, 0.06, BOIS_F, gx, g.y0, g.zf + 0.02)
+  for (const s of [-1, 1]) f.piece(0.05, 2.7, 0.09, POUTRE, gx, g.y0 + 1.0, g.zf + 0.06).rotation.z = s * Math.atan2(2.2, 2.0)
+  f.box(0.7, 0.6, 0.05, NOIR, gx, g.y0 + 2.6, g.zf + 0.02)
+  if (!ext) {
+    const lw = 5.2, lx = W / 2 - lw / 2 - 0.6, lz = D / 2 - 1.7 - 1.6
+    corps(f, { w: lw, d: 3.3, h1: 1.8, h2: 1.3, j: 0.15, mat: 'pierre', haut: 'enduit', toit: TOITS.rouge, hr: 1.8, x: lx, z: lz, porte: 0.7, fen: [-1.3], fen2: [-1.2, 0, 1.2], chem: [-1.7, -0.4] })
+    f.arbre(lx - lw / 2 - 0.8, D / 2 - 0.7, 1.2, 0x5a8a4b)
+  }
+  // la cour : charrette, foin, abreuvoir, puits
+  const cz = D / 2 - 0.8
+  charrette(f, gx + gw / 2 + 1.6, cz, Math.PI / 2 + 0.2, PAILLE)
+  meule(f, gx - gw / 2 + 0.6, cz - 0.1, 0.9); meule(f, gx - gw / 2 + 1.8, cz + 0.1, 0.8)
+  abreuvoir(f, 0, cz - 0.4)
+  animal(f, 1.0, cz - 1.2, 0.6, 'cheval', 0x6b4423)
+  // porcherie contre le pignon de la grange
+  const px0 = gx + gw / 2 + 0.3, pz1 = gz + gd / 2 - 0.4
+  cloture(f, px0, pz1 - 2.2, px0 + 2.6, pz1)
+  for (const [k, [x, z]] of [[0.7, -0.6], [1.7, -1.2], [1.2, -1.7]].entries()) animal(f, px0 + x, pz1 + z, k * 1.3, 'cochon')
+  // prés derrière : vaches à gauche, moutons à droite, une mare
+  const zh = gz - gd / 2 - 1.2, z0 = -D / 2 + 0.3
+  if (zh - z0 > 3) {
+    const xm = ext ? 0 : -W * 0.1
+    cloture(f, -W / 2 + 0.3, z0, xm - 0.4, zh, true)
+    cloture(f, xm + 0.4, z0, W / 2 - 0.3, zh, true)
+    const pres = [{ x0: -W / 2 + 0.8, x1: xm - 0.9, b: 'vache' as const, n: ext ? 7 : 5 }, { x0: xm + 0.9, x1: W / 2 - 0.8, b: 'mouton' as const, n: ext ? 12 : 8 }]
+    let k = 0
+    for (const p of pres) for (let a = 0; a < p.n; a++, k++) {
+      const x = p.x0 + (p.x1 - p.x0) * rnd(k * 3 + 1), z = z0 + 0.6 + (zh - z0 - 1.2) * rnd(k * 3 + 2)
+      animal(f, x, z, rnd(k * 3 + 3) * 6.28, p.b, p.b === 'vache' && rnd(k + 40) > 0.6 ? 0x8a5a3a : undefined)
+    }
+    // mare dans le pré aux moutons
+    const mx = (xm + W / 2) / 2 + 1.2, mzz = (z0 + zh) / 2 - 1.0
+    const m = f.cyl(1.4, 1.4, 0.03, matEau, mx, 0.02, mzz, 12); m.castShadow = false; m.scale.set(1.4, 1, 1)
+    for (const a of [0.5, 2.0, 3.6]) f.boule(0.25, 0x6f8a4f, mx + Math.cos(a) * 2.0, 0.05, mzz + Math.sin(a) * 1.4)
+    meule(f, -W / 2 + 1.4, zh - 1.0, 1.0)
+    f.arbre(W / 2 - 1.2, z0 + 1.2, 1.3, 0x4d7d45)
+  }
+}
+
+/** Modèles des cultures, à la taille de leur terrain */
+const TERRAINS_FORME: Partial<Record<string, ModeleTerrain>> = {
+  champ(f, _o, rnd, lot) {
+    // champ en lanières : bandes de cultures en sillons ; haie au fond, meules et épouvantail dans un coin
+    const W = lot.w - 0.2, D = lot.d - 0.2
+    const n = Math.max(2, Math.round(D / 3.4)), bd = D / n, cult = [0xd8bf55, 0x9cb34a, 0x7d5f37]
+    for (let k = 0; k < n; k++) {
+      const z = -D / 2 + (k + 0.5) * bd, c = cult[(k + Math.floor(rnd(0) * 3)) % 3]
+      const nl = Math.max(3, Math.round((bd - 0.4) / 0.5)), ld = (bd - 0.4) / nl
+      for (let r = 0; r < nl; r++) f.box(W - 0.6, 0.14 + (r % 2) * 0.06, ld * 0.72, c, 0, 0, z - (bd - 0.4) / 2 + (r + 0.5) * ld).castShadow = false
+    }
+    // haie au fond et sur un côté
+    for (let x = -W / 2 + 0.6; x < W / 2 - 0.4; x += 1.2) f.boule(0.55, 0x3f6e3a, x, 0.35, -D / 2 + 0.1).scale.set(1.3, 0.8, 0.8)
+    for (let z = -D / 2 + 0.8; z < D / 2 - 0.6; z += 1.2) f.boule(0.55, 0x3f6e3a, -W / 2 + 0.1, 0.35, z).scale.set(0.8, 0.8, 1.3)
+    // meules et épouvantail
+    meule(f, W / 2 - 1.0, D / 2 - 1.0, 1.0); meule(f, W / 2 - 2.4, D / 2 - 0.9, 0.85); meule(f, W / 2 - 1.6, D / 2 - 2.2, 0.9)
+    mannequin(f, 0, (rnd(5) - 0.5) * D * 0.4)
+    f.cone(0.28, 0.25, PAILLE, 0, 1.33, (rnd(5) - 0.5) * D * 0.4, 8, 0)
+  },
+  vigne(f, _o, _r, lot) {
+    // rangs de vigne sur piquets, une allée au milieu ; la cabane du vigneron et son pressoir dans un coin
+    const W = lot.w - 0.3, D = lot.d - 0.3, pasR = 1.15
+    const cw = 3.0, cd = 2.4, cx = -W / 2 + cw / 2, cz = D / 2 - cd / 2
+    corps(f, { w: cw - 0.4, d: cd - 0.6, h1: 1.5, mat: 'pierre', toit: TOITS.rouge, hr: 1.2, x: cx, z: cz - 0.1, porte: 0.4, fen: [-0.6] })
+    f.tonneau(cx + cw / 2 + 0.2, cz + 0.4); f.tonneau(cx + cw / 2 + 0.2, cz - 0.1)
+    for (let z = -D / 2 + 0.5; z < D / 2 - 0.3; z += pasR) for (const [a0, b0] of [[-W / 2 + 0.3, -0.8], [0.8, W / 2 - 0.3]]) {
+      // le long de la cabane, le rang s'arrête avant
+      const a = a0 < 0 && z > cz - cd / 2 - 0.4 ? cx + cw / 2 + 0.8 : a0, b = b0
+      if (b - a < 1) continue
+      f.box(b - a, 0.7, 0.24, 0x557a3c, (a + b) / 2, 0.12, z)
+      for (let x = a; x <= b + 0.01; x += 2.4) f.box(0.07, 1.0, 0.07, 0x6b4a2e, x, 0, z)
+      for (let x = a + 0.4; x < b; x += 1.1) f.box(0.14, 0.16, 0.3, 0x5e2f55, x, 0.3, z)
+    }
+  },
+  verger(f, o, rnd, lot) {
+    // arbres en quinconce sur tout le terrain (fleurs de l'horticulteur, en planches plus serrées)
+    const W = lot.w - 0.4, D = lot.d - 0.4, pas = o.flowers ? 1.25 : 2.2
+    const cols = o.flowers ? [0xd7769a, 0xe8c25a, 0xb06ad0] : [0x4d7d45, 0x5a8a4b]
+    const nx = Math.max(1, Math.floor(W / pas)), nz = Math.max(1, Math.floor(D / pas))
+    let i = 0
+    for (const z of rangee(nz, D / nz)) for (const x of rangee(nx, W / nx)) {
+      const dx = (Math.round(z / (D / nz)) % 2) * 0.3
+      f.arbre(x + dx + (rnd(i) - 0.5) * 0.25, z + (rnd(i + 9) - 0.5) * 0.25, o.flowers ? 0.6 : 0.95, cols[i++ % cols.length])
+    }
+    if (o.flowers) cloture(f, -lot.w / 2 + 0.15, -lot.d / 2 + 0.15, lot.w / 2 - 0.15, lot.d / 2 - 0.15, true)
+  },
+  ruches(f, _o, rnd, lot) {
+    // rucher : ruches de paille tressée en rangées, cabane de l'apiculteur, arbres en fleurs
+    const W = lot.w - 0.4, D = lot.d - 0.4
+    corps(f, { w: 1.6, d: 1.3, h1: 1.3, mat: 'bois', toit: TOITS.chaume, hr: 0.9, x: -W / 2 + 0.9, z: D / 2 - 0.8, porte: 0.2, socle: 0.15 })
+    let k = 0
+    for (let z = -D / 2 + 0.5; z < D / 2 - 0.4; z += 1.15) for (let x = -W / 2 + 0.5; x < W / 2 - 0.3; x += 0.95, k++) {
+      if (x < -W / 2 + 2.0 && z > D / 2 - 1.8) continue
+      if (rnd(k) < 0.25) continue
+      f.cyl(0.08, 0.08, 0.2, 0x5c4128, x, 0, z, 6)
+      f.cyl(0.22, 0.32, 0.35, TOITS.chaume, x, 0.2, z, 8); f.cone(0.24, 0.3, TOITS.chaume, x, 0.55, z, 8, 0)
+      f.box(0.1, 0.06, 0.04, 0x3a2a1a, x, 0.24, z + 0.3)
+    }
+    for (const [x, z] of [[W / 2 - 0.6, D / 2 - 0.6], [W / 2 - 0.7, -D / 2 + 0.7]]) f.arbre(x, z, 0.7, 0xd7769a)
+  },
+  place(f, _o, _r, lot) {
+    // place pavée sur tout le terrain : fontaine au milieu, bancs, arbres aux coins
+    const W = lot.w, D = lot.d
+    const p = f.box(W - 0.2, 0.05, D - 0.2, 0xcfc6b6, 0, 0, 0); p.castShadow = false
+    f.cyl(1.3, 1.4, 0.55, MURS.pierre, 0, 0, 0, 14); f.plein(0, 0, 2.6, 2.6)
+    const eau = new THREE.Mesh(new THREE.CircleGeometry(1.15, 14), matEau); eau.rotation.x = -Math.PI / 2; eau.position.y = 0.52; f.add(eau)
+    f.cyl(0.18, 0.24, 1.5, MURS.pierre, 0, 0.5, 0, 8); f.cyl(0.55, 0.25, 0.18, MURS.pierre, 0, 1.95, 0, 10); f.boule(0.15, CHAINE, 0, 2.25, 0)
+    for (const [x, z] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+      f.arbre(x * (W / 2 - 1.0), z * (D / 2 - 1.0), 1.2, 0x5a8a4b)
+      bancPierre(f, x * 2.4, z * 1.4, 0)
+    }
+  },
+  arene(f, _o, rnd, lot) {
+    // terrain d'entraînement : sable clos d'une barrière, mannequins, cibles d'archerie, râteliers ; une tribune
+    const W = lot.w - 0.2, D = lot.d - 0.2
+    const s = f.box(W - 0.4, 0.04, D - 0.4, 0xd8c08a, 0, 0, 0); s.castShadow = false
+    cloture(f, -W / 2 + 0.1, -D / 2 + 0.1, W / 2 - 0.1, D / 2 - 0.1, true)
+    for (const x of travees(W * 0.5, 1.6)) mannequin(f, x - W * 0.15, -D / 4)
+    for (const z of travees(D * 0.6, 1.6)) {
+      const c = f.cyl(0.45, 0.45, 0.08, 0xe8e2d6, W / 2 - 0.8, 0.9, z, 12); c.rotation.z = Math.PI / 2; c.position.y = 0.9
+      const r = f.cyl(0.25, 0.25, 0.09, 0xb3352b, W / 2 - 0.8, 0.9, z, 12); r.rotation.z = Math.PI / 2; r.position.y = 0.9
+      f.box(0.08, 0.9, 0.08, BOIS, W / 2 - 0.75, 0, z)
+    }
+    rateliers(f, -W / 2 + 1.2, D / 2 - 0.8, 5)
+    for (let k = 0; k < 3; k++) f.box(Math.min(5, W * 0.4), 0.3, 0.45, BOIS, 0, k * 0.3, -D / 2 + 0.5 + k * 0.45)
+    if (rnd(1) > 0.3) f.tonneau(-W / 2 + 0.6, -D / 2 + 0.7)
+  },
+}
+
+/* ── Les autres : modèle habituel ajusté au terrain, et sa cour ── */
+type Rect = { x0: number; x1: number; z0: number; z1: number }
+/** Cour autour d'un bâtiment : clôture (haie, muret ou barrière selon le bâtiment) sur les côtés et le fond,
+ * ouverte sur la rue ; quelques objets dans l'espace libre, selon le métier. */
+/** bâtiments des plaines et des champs : cour de ferme */
+const CAMPAGNE = ['silos', 'moulin_vent', 'moulin_eau', 'elevage_ext', 'charbonniere', 'relais']
+function cour(f: Fab, b: { id: string; cat: string; shape: string; opt: ShapeOpt }, lot: Lot, R: Rect, rnd: Rnd) {
+  const W = lot.w, D = lot.d
+  if (Math.min(W, D) < 3.5 || W * D - (R.x1 - R.x0) * (R.z1 - R.z0) < W * D * 0.3) return
+  const style = b.cat === 'agri' || CAMPAGNE.includes(b.id) ? 'ferme' : b.cat === 'industrie' ? 'atelier' : b.cat === 'commerce' ? 'commerce' : b.cat === 'defense' ? 'garde' : 'jardin'
+  const x0 = -W / 2 + 0.15, x1 = W / 2 - 0.15, z0 = -D / 2 + 0.15, z1 = D / 2 - 0.15
+  // clôture : le fond et les côtés, jusqu'à l'avant du bâtiment
+  const zf = Math.min(z1, R.z1 + 0.2)
+  if (style === 'jardin' || style === 'garde') {
+    // haie de buis, toujours verte (seulement saupoudrée de neige l'hiver), ou muret pour les défenses
+    const c = style === 'garde' ? MURS.pierre : 0x2f5a40, h = style === 'garde' ? 0.8 : 0.6
+    muret(f, x0, z0, x1, z0, h, c, 0.3)
+    for (const x of [x0, x1]) muret(f, x, z0, x, zf, h, c, 0.3)
+  } else {
+    const barriere = (a: number, b2: number, c: number, d: number) => {
+      const L = Math.hypot(c - a, d - b2), n = Math.max(1, Math.round(L / 0.7))
+      for (let i = 0; i <= n; i++) f.box(0.07, 0.65, 0.07, BOIS, a + (c - a) * i / n, 0, b2 + (d - b2) * i / n)
+      for (const y of [0.24, 0.52]) { const r = f.box(L, 0.05, 0.05, BOIS, (a + c) / 2, y, (b2 + d) / 2); r.rotation.y = -Math.atan2(d - b2, c - a) }
+    }
+    barriere(x0, z0, x1, z0); barriere(x0, z0, x0, zf); barriere(x1, z0, x1, zf)
+  }
+  // objets dans l'espace libre : pas devant la porte, pas contre le bâtiment ni la clôture
+  const cx = (R.x0 + R.x1) / 2
+  let k = 0
+  for (let z = z0 + 0.7; z < z1 - 0.4; z += 1.25) for (let x = x0 + 0.7; x < x1 - 0.5; x += 1.25, k++) {
+    if (x > R.x0 - 0.55 && x < R.x1 + 0.55 && z > R.z0 - 0.55 && z < R.z1 + 0.55) continue
+    if (z > R.z1 && Math.abs(x - cx) < 1.3) continue
+    // une cour reste dégagée : quelques objets, et des arbres
+    if (rnd(k + 100) < 0.66) continue
+    const t = rnd(k + 200)
+    if (style !== 'garde' && style !== 'jardin' && t < 0.22) { f.arbre(x, z, 0.8 + rnd(k) * 0.3, rnd(k + 3) > 0.5 ? 0x4d7d45 : 0x5a8a4b); continue }
+    if (style === 'jardin') {
+      if (t < 0.45) f.arbre(x, z, 0.75 + rnd(k) * 0.35, rnd(k + 3) > 0.5 ? 0x4d7d45 : 0x5a8a4b)
+      else if (t < 0.7) f.box(0.9, 0.18, 0.5, [0xd7769a, 0xe8c25a, 0x6f8f4d][k % 3], x, 0, z)
+      else bancPierre(f, x, z, rnd(k) > 0.5 ? 0 : Math.PI / 2)
+    } else if (style === 'atelier') {
+      if (t < 0.3) rondins(f, x, z, 3, 1.0)
+      else if (t < 0.5) planches(f, x, z, 4)
+      else if (t < 0.75) { f.tonneau(x, z); if (rnd(k) > 0.5) f.tonneau(x + 0.45, z + 0.1) }
+      else f.caisse(x, z)
+    } else if (style === 'commerce') {
+      if (t < 0.4) { f.caisse(x, z); f.caisse(x + 0.4, z + 0.1); if (rnd(k) > 0.5) f.caisse(x + 0.2, z + 0.05, 0.36, 0.3) }
+      else if (t < 0.7) { sac(f, x, z); sac(f, x + 0.3, z + 0.15) }
+      else f.tonneau(x, z)
+    } else if (style === 'ferme') {
+      if (t < 0.35) meule(f, x, z, 0.7)
+      else if (t < 0.55) botte(f, x, z)
+      else if (t < 0.75) abreuvoir(f, x, z, rnd(k) * 3)
+      else animal(f, x, z, rnd(k) * 6, rnd(k + 7) > 0.5 ? 'chevre' : 'mouton')
+    } else {
+      if (t < 0.4) mannequin(f, x, z)
+      else if (t < 0.7) rateliers(f, x, z, 4)
+      else f.tonneau(x, z)
+    }
+  }
+}
+
+/** Modèle habituel posé sur son terrain : réduit s'il est trop grand, un peu agrandi (au plus 25 %) s'il est petit ;
+ * façade au bord avant du terrain, le reste devient la cour. Sur un petit terrain (maisons), il n'est jamais agrandi. */
+function ajuster(g: THREE.Group, b: { id: string; cat: string; shape: string; opt: ShapeOpt }, lot: Lot, seed: number, rnd: Rnd): THREE.Group {
+  const bb = new THREE.Box3().setFromObject(g)
+  const bw = bb.max.x - bb.min.x, bd = bb.max.z - bb.min.z
+  const s = Math.min(lot.w / bw, lot.d / bd, Math.min(lot.w, lot.d) < 3.5 ? 1 : 1.25)
+  const dx = -(bb.min.x + bb.max.x) / 2 * s, dz = lot.d / 2 - bb.max.z * s
+  const h = new THREE.Group()
+  g.scale.setScalar(s); g.position.set(dx, 0, dz)
+  h.add(g)
+  const R = { x0: bb.min.x * s + dx, x1: bb.max.x * s + dx, z0: bb.min.z * s + dz, z1: bb.max.z * s + dz }
   const f = new Fab(seed)
-  const rnd: Rnd = i => { const x = Math.sin(seed * 12.9898 + i * 78.233) * 43758.5453; return x - Math.floor(x) }
-  m(f, b.opt, rnd)
+  cour(f, b, lot, R, rnd)
   fusionner(f.g)
-  f.g.userData.smoke = f.smoke
-  f.g.userData.spin = f.spin
-  return f.g
+  if (f.g.children.length) h.add(f.g)
+  h.userData.smoke = ((g.userData.smoke as THREE.Vector3[] | undefined) ?? []).map(p => p.clone().multiplyScalar(s).add(new THREE.Vector3(dx, 0, dz)))
+  h.userData.spin = g.userData.spin ?? []
+  // parties pleines : celles du modèle s'il les connaît, sinon le gros de sa boîte
+  const pleins = (g.userData.solide as Plein[] | undefined)?.map(r => ({ x: r.x * s + dx, z: r.z * s + dz, w: r.w * s, d: r.d * s }))
+    ?? [{ x: (R.x0 + R.x1) / 2, z: (R.z0 + R.z1) / 2, w: (R.x1 - R.x0) * 0.8, d: (R.z1 - R.z0) * 0.8 }]
+  h.userData.solide = [...pleins, ...f.solide]
+  return h
+}
+
+/** Modèle du bâtiment `id` : dédié s'il existe, sinon modèle générique de sa forme.
+ * lot : terrain qu'il occupe (en unités du modèle) ; sans terrain, le modèle à sa taille habituelle. */
+export function construireBatiment(id: string, seed = 0, lot?: Lot): THREE.Group {
+  const b = BI[id]
+  if (!b) return new THREE.Group()
+  const rnd: Rnd = i => { const x = Math.sin(seed * 12.9898 + i * 78.233) * 43758.5453; return x - Math.floor(x) }
+  const t = lot && (TERRAINS[id] ?? TERRAINS_FORME[b.shape])
+  if (lot && t) {
+    const f = new Fab(seed)
+    t(f, b.opt, rnd, lot)
+    fusionner(f.g)
+    f.g.userData.smoke = f.smoke
+    f.g.userData.spin = f.spin
+    f.g.userData.solide = f.solide
+    return f.g
+  }
+  const m = MODELES[id]
+  let g: THREE.Group
+  if (!m) g = construireModele(b.shape, b.opt, seed)
+  else {
+    const f = new Fab(seed)
+    m(f, b.opt, rnd)
+    fusionner(f.g)
+    f.g.userData.smoke = f.smoke
+    f.g.userData.spin = f.spin
+    f.g.userData.solide = f.solide
+    g = f.g
+  }
+  return lot ? ajuster(g, b, lot, seed, rnd) : g
 }
 
 /* ── Chantiers : bâtiment payé, terminé au prochain cycle ── */
@@ -1091,31 +1635,37 @@ function echafaudage(f: Fab, L: number, h: number, x0: number, z0: number, rot: 
   })
 }
 
-export function construireChantier(id: string, seed = 0): THREE.Group {
+/** lot : terrain du futur bâtiment (en unités du modèle) ; le chantier en occupe toute la surface */
+export function construireChantier(id: string, seed = 0, lot?: Lot): THREE.Group {
   const b = BI[id]
   const f = new Fab(seed)
   const rnd: Rnd = i => { const x = Math.sin(seed * 12.9898 + i * 78.233) * 43758.5453; return x - Math.floor(x) }
-  f.sol(3.5, 3.5, 0x7a6448)
+  const W = lot?.w ?? 3.5, D = lot?.d ?? 3.5
+  f.sol(W, D, 0x7a6448)
   // piquets et cordeau qui délimitent l'emprise
-  for (const [x, z] of [[-1.6, -1.6], [1.6, -1.6], [1.6, 1.6], [-1.6, 1.6]]) f.box(0.06, 0.45, 0.06, BOIS, x, 0, z)
-  for (const s of [-1, 1]) { f.box(3.2, 0.015, 0.015, TOILE, 0, 0.4, s * 1.6); f.box(0.015, 0.015, 3.2, TOILE, s * 1.6, 0.4, 0) }
+  const px = W / 2 - 0.15, pz = D / 2 - 0.15
+  for (const [x, z] of [[-px, -pz], [px, -pz], [px, pz], [-px, pz]]) f.box(0.06, 0.45, 0.06, BOIS, x, 0, z)
+  for (const s of [-1, 1]) { f.box(2 * px, 0.015, 0.015, TOILE, 0, 0.4, s * pz); f.box(0.015, 0.015, 2 * pz, TOILE, s * px, 0.4, 0) }
 
   if (!b || PLAT.has(b.shape)) {
-    // ouvrage au sol : terre retournée, matériaux, outils
-    for (let i = 0; i < 4; i++) f.boule(0.35 + rnd(i) * 0.2, 0x6a5338, -1 + rnd(i + 3) * 2, -0.1, -1 + rnd(i + 7) * 2).scale.y = 0.5
+    // ouvrage au sol : terre retournée sur tout le terrain, matériaux, outils
+    const n = Math.max(4, Math.round(W * D / 3))
+    for (let i = 0; i < n; i++) f.boule(0.35 + rnd(i) * 0.2, 0x6a5338, (rnd(i + 3) - 0.5) * (W - 1), -0.1, (rnd(i + 7) - 0.5) * (D - 1)).scale.y = 0.5
     moellons(f, 0.6, 0.9)
     planches(f, -0.6, -0.9, 4)
     brouette(f, -0.4, 0.6, 0.6, 0x6a5338)
     sac(f, 1.0, -0.4); sac(f, 1.2, -0.2)
-    for (const x of [-1.2, -0.4, 0.4, 1.2]) f.box(0.05, 0.3, 0.05, BOIS, x, 0, -1.2)
+    for (let x = -px + 0.3; x < px; x += 0.8) f.box(0.05, 0.3, 0.05, BOIS, x, 0, -pz + 0.4)
   } else {
     const haut = b.shape === 'tour' || b.shape === 'chapelle' || b.shape === 'moulin' || b.opt.big || b.shape === 'grand'
-    const w = 2.6, d = 2.2, h = haut ? 2.4 : 1.6
+    // les murs qui montent couvrent l'essentiel du terrain
+    const w = Math.max(2.2, Math.min(W - 1.4, W * 0.85)), d = Math.max(1.8, Math.min(D - 1.6, D * 0.8)), h = haut ? 2.4 : 1.6
     const bois = b.opt.mat === 'bois' || b.shape === 'grange'
     f.socle(w + 0.1, d + 0.1, 0.3)
     if (bois) {
       // charpente montée : poteaux, sablières, fermes du toit sans couverture
-      for (const x of [-w / 2, -w / 6, w / 6, w / 2]) for (const z of [-d / 2, d / 2]) f.box(0.12, h, 0.12, BOIS, x, 0.3, z)
+      const nt = Math.max(3, Math.round(w / 1.3))
+      for (let k = 0; k <= nt; k++) for (const z of [-d / 2, d / 2]) f.box(0.12, h, 0.12, BOIS, -w / 2 + k * w / nt, 0.3, z)
       for (const z of [-d / 2, d / 2]) f.box(w + 0.1, 0.12, 0.14, BOIS_F, 0, 0.3 + h, z)
       for (const x of [-w / 2, w / 2]) f.box(0.14, 0.12, d, BOIS_F, x, 0.3 + h, 0)
       for (const x of [-w / 2, 0, w / 2]) for (const s of [-1, 1]) {
@@ -1124,35 +1674,35 @@ export function construireChantier(id: string, seed = 0): THREE.Group {
       f.box(w + 0.2, 0.1, 0.1, BOIS_F, 0, 0.3 + h + 0.8, 0)
       // un premier pan de planches posé
       f.box(0.9, h * 0.6, 0.06, 0xb08a5a, -w / 3, 0.3, d / 2)
-      rondins(f, 0.4, 1.55, 3, 1.4)
+      rondins(f, 0.4, d / 2 + 0.45, 3, 1.4)
     } else {
       // murs qui montent par assises : plus hauts côté nord, une brèche pour la porte au sud
       const c = MURS[b.opt.mat ?? 'pierre']
       const assise = (x: number, z: number, lw: number, ld: number, hh: number) => f.box(lw, hh, ld, c, x, 0.3, z)
-      const n = 5
+      const n = Math.max(5, Math.round(w / 0.55)), nd = Math.max(4, Math.round((d - 0.44) / 0.55))
       for (let i = 0; i < n; i++) {
         const t = -w / 2 + (i + 0.5) * w / n
         assise(t, -d / 2 + 0.11, w / n, 0.22, h * (0.75 + rnd(i) * 0.25))
         if (Math.abs(t) > 0.4) assise(t, d / 2 - 0.11, w / n, 0.22, h * (0.25 + rnd(i + 5) * 0.3))
       }
-      for (const s of [-1, 1]) for (let i = 0; i < 4; i++) {
-        const t = -d / 2 + 0.22 + (i + 0.5) * (d - 0.44) / 4
-        assise(s * (w / 2 - 0.11), t, 0.22, (d - 0.44) / 4, h * (0.35 + (1 - (i / 3)) * 0.4 + rnd(i + 11 + s) * 0.12))
+      for (const s of [-1, 1]) for (let i = 0; i < nd; i++) {
+        const t = -d / 2 + 0.22 + (i + 0.5) * (d - 0.44) / nd
+        assise(s * (w / 2 - 0.11), t, 0.22, (d - 0.44) / nd, h * (0.35 + (1 - (i / (nd - 1))) * 0.4 + rnd(i + 11 + s) * 0.12))
       }
       f.box(0.9, 0.12, 0.26, CHAINE, 0, 0.3 + h * 0.9, -d / 2 + 0.11)
       echafaudage(f, w, h + 0.4, 0, d / 2, 0)
       echafaudage(f, d, h + 0.2, w / 2, 0, Math.PI / 2)
-      moellons(f, -1.0, 1.55, c)
+      moellons(f, -w / 2 + 0.3, d / 2 + 0.45, c)
     }
     echelle(f, -w / 2 - 0.2, 0.6, h + 0.6, Math.PI / 2)
-    if (haut) grue(f, 1.35, -1.3, Math.PI * 0.75)
-    planches(f, 1.0, 1.5, 4)
-    brouette(f, -1.5, -1.45, 0.4)
-    sac(f, 1.55, 0.6); sac(f, 1.5, 0.85, 0, 0xb8a27a)
+    if (haut) grue(f, w / 2 + 0.05, -d / 2 - 0.1, Math.PI * 0.75)
+    planches(f, w / 2 - 0.6, d / 2 + 0.35, 4)
+    brouette(f, -w / 2 + 0.1, -d / 2 - 0.25, 0.4)
+    sac(f, w / 2 + 0.1, 0.6); sac(f, w / 2 + 0.05, 0.85, 0, 0xb8a27a)
   }
   // panneau du chantier
-  f.box(0.06, 0.8, 0.06, BOIS_F, 1.45, 0, 1.75)
-  f.box(0.5, 0.32, 0.04, 0xc9a86a, 1.45, 0.55, 1.78)
+  f.box(0.06, 0.8, 0.06, BOIS_F, px - 0.2, 0, pz - 0.1)
+  f.box(0.5, 0.32, 0.04, 0xc9a86a, px - 0.2, 0.55, pz - 0.07)
   fusionner(f.g)
   f.g.userData.smoke = f.smoke
   f.g.userData.spin = f.spin

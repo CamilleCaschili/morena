@@ -22,6 +22,9 @@ export interface Batiment {
   shape: Shape; opt: ShapeOpt
   effet: string                                   // texte du tableur
   jauges: Record<JaugeKey, number>                // apport de chaque exemplaire
+  /** largeur × longueur du tableur, en unités (1 = une maison ; une case du plan fait 2 × 2) ;
+   * null : pas de place sur le plan (enceinte, routes) */
+  taille: [number, number] | null
 }
 
 export type GroupeRes = 'base' | 'minerai' | 'metal' | 'boisson' | 'equip'
@@ -79,8 +82,8 @@ const RAW: Raw[] = [
 ['ceinturier','Maître-ceinturier','commerce','T',[0,0,0,0,0,0],2,'tannerie','maison',{mat:'bois'},'+1 Prospérité (ceintures, sacs, harnais de qualité)',[1,0,0]],
 ['boulangerie','Boulangerie','commerce','T',[12,10,0,10,0,0],2,'moulin|moulin_eau|moulin_vent','atelier',{roof:'rouge'},'+2 Cohésion, +1 Prospérité (le pain frais rassure et nourrit)',[1,2,0]],
 ['parfumerie','Parfumerie','commerce','T',[0,0,0,0,0,0],2,'herboristerie','maison',{roof:'bleu'},'+1 Prospérité, +1 Cohésion (produit de luxe, fierté locale)',[1,1,0]],
-['herboristerie','Herboristerie / apothicaire','commerce','T',[10,0,0,0,0,0],2,'','maison',{roof:'vert'},'+1 Cohésion (soins de base, remèdes) ; réduit légèrement l\'impact des crises sanitaires',[0,1,0]],
-['alchimiste','Atelier d\'alchimiste','commerce','T',[0,15,0,0,15,0],3,'herboristerie','tour',{mat:'enduit',roof:'vert'},'Débloque des potions/ingrédients rares pour les PJ ; bonne accroche narrative'],
+['herboristerie','Herboristerie / apothicaire','sante','T',[10,0,0,0,0,0],2,'','maison',{roof:'vert'},'+1 Cohésion (soins de base, remèdes) ; réduit légèrement l\'impact des crises sanitaires',[0,1,0]],
+['alchimiste','Atelier d\'alchimiste','sante','T',[0,15,0,0,15,0],3,'herboristerie','tour',{mat:'enduit',roof:'vert'},'Débloque des potions/ingrédients rares pour les PJ ; bonne accroche narrative'],
 ['forge','Forge','industrie','T',[15,28,0,0,0,0],4,'','atelier',{mat:'pierre',roof:'ardoise'},'+1 Prospérité, débloque équipement amélioré pour les PJ',[1,0,0]],
 ['charbonniere','Charbonnière','industrie','T',[25,0,0,0,0,0],2,'','atelier',{mat:'bois',roof:'ardoise'},'Alimente la Forge et la Mine ; sans elle, leur rendement est réduit'],
 ['moulin','Moulin','industrie','T',[28,12,0,0,0,6],3,'','moulin',{},'+1 Prospérité, +1 Nourriture par tour automatique',[1,0,0]],
@@ -148,8 +151,30 @@ const RAW: Raw[] = [
 ['mine_precieuse','Mine précieuse','special','M',null,0,'','mine',{},'Gisement déjà exploité au début de la partie'],
 ]
 
+/** Taille de chaque bâtiment (colonnes Largeur et Longueur du tableur) : largeur le long de la façade, longueur
+ * en profondeur. Sans taille : palissade, muraille, fossé (« 1 × variable », d'une montagne à l'autre) et routes. */
+const TAILLES: Record<string, [number, number]> = {
+  puits: [1, 1], conseil: [4, 2], maison_bois: [1, 1], maison_pierre: [1, 1], entrepot: [2, 2], grenier: [2, 2],
+  cimetiere: [3, 2], chapelle: [2, 4], ecole: [2, 4], ecuries: [2, 2],
+  medecin: [1, 2], barbier: [1, 2], herboristerie: [2, 1], alchimiste: [2, 2],
+  etal: [1, 1], auberge: [4, 2], comptoir: [4, 4], banque: [4, 4], guilde: [2, 2], cordonnier: [2, 3], menuisier: [2, 2],
+  teinturier: [2, 2], ceinturier: [1, 2], boulangerie: [2, 3], parfumerie: [2, 1],
+  forge: [3, 2], charbonniere: [4, 5], moulin: [2, 2], tannerie: [4, 2], tissage: [2, 2], maconnerie: [3, 2], armurerie: [4, 2],
+  forge_maitre: [2, 4], marechal: [2, 2], tonnelier: [2, 2], brasseur: [2, 2], scierie: [3, 2], bucherons: [2, 2],
+  carriere: [4, 4], tailleur: [2, 2], verrerie: [2, 2], poterie: [2, 2], chandelle: [2, 1], mine: [4, 4],
+  fromagerie: [4, 3], champs: [12, 8], verger: [8, 12], elevage: [10, 10], horticulteur: [2, 2], apiculteur: [2, 2],
+  vignoble: [10, 6], chasseurs: [2, 2], cuisines: [4, 2], boucher: [2, 2], cuisines_chateau: [6, 4],
+  tour_guet: [1, 1], caserne: [4, 4], portes: [1, 1], bastion: [10, 6],
+  place: [4, 4], taverne: [4, 2], arene: [8, 4], theatre: [3, 2], bains: [2, 2], bibliotheque: [2, 2],
+  silos: [4, 4], elevage_ext: [10, 10], moulin_vent: [4, 4], orfevrerie: [2, 2], bastion_roc: [10, 6], carriere_ind: [4, 4],
+  grand_marche: [3, 3], relais: [2, 2], peage: [2, 2], port: [8, 2], chantier_naval: [4, 2], phare: [4, 4],
+  garnison: [4, 4], antenne: [2, 2], scierie_ind: [4, 4], trappeurs: [2, 2], sanctuaire: [2, 2], moulin_eau: [2, 4],
+  // gisements déjà exploités au début de la partie : la taille d'une Mine
+  mine_fer: [4, 4], mine_precieuse: [4, 4],
+}
+
 export const B: Batiment[] = RAW.map(([id, nom, cat, empl, c, mo, req, shape, opt, effet, j]) => ({
-  id, nom, cat, empl, mo, shape, opt, effet,
+  id, nom, cat, empl, mo, shape, opt, effet, taille: TAILLES[id] ?? null,
   jauges: { pro: j?.[0] ?? 0, coh: j?.[1] ?? 0, sec: j?.[2] ?? 0 },
   cost: c ? Object.fromEntries(COSTK.map((k, i) => [k, c[i]] as const).filter(([, v]) => v > 0)) : null,
   req: req ? req.split(',').map(g => g.split('|')) : [],

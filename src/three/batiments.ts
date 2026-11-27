@@ -133,10 +133,15 @@ type Face = 'z' | 'x'
 
 export type MatMur = keyof typeof MURS
 
+/** partie pleine d'un bâtiment (au sol) : rectangle centré en (x, z), w le long de x, d le long de z */
+export interface Plein { x: number; z: number; w: number; d: number }
+
 export class Fab {
   g = new THREE.Group()
   smoke: THREE.Vector3[] = []
   spin: THREE.Object3D[] = []
+  /** murs qu'on ne traverse pas en balade */
+  solide: Plein[] = []
   constructor(readonly seed: number) {}
 
   /** sous-ensemble construit face à +z puis posé en (x, y, z) et tourné de rot autour de y */
@@ -146,9 +151,17 @@ export class Fab {
     c.g.position.set(x, y, z); c.g.rotation.y = rot; c.g.scale.setScalar(echelle); c.g.updateMatrix()
     this.smoke.push(...c.smoke.map(p => p.applyMatrix4(c.g.matrix)))
     this.spin.push(...c.spin)
+    // (rotations d'un quart de tour seulement pour les parties pleines)
+    const q = Math.abs(Math.sin(rot)) > 0.5
+    for (const r of c.solide) {
+      const v = new THREE.Vector3(r.x, 0, r.z).applyMatrix4(c.g.matrix)
+      this.solide.push({ x: v.x, z: v.z, w: (q ? r.d : r.w) * echelle, d: (q ? r.w : r.d) * echelle })
+    }
     this.add(c.g)
     return c.g
   }
+  /** déclare une partie pleine */
+  plein(x: number, z: number, w: number, d: number) { this.solide.push({ x, z, w, d }) }
   /** objet animé (rotation autour de son z local), exclu de la fusion */
   anime(o: THREE.Object3D) { o.userData.anime = true; ombre(o); this.add(o); this.spin.push(o); return o }
   /** toit à quatre pans (croupes), faîtage le long de x */

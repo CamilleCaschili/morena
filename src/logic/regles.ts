@@ -4,11 +4,11 @@ import {
   type Boisson, type Grade, type Recette,
 } from '../data/economie'
 import { saisonDe, dateMin, SAISONS, ORDRE_SAISONS, type Saison } from './calendrier'
-import { calculerPlan, casesLibres, cleCase, figerPlan, type Case } from './plan'
+import { calculerPlan, placesLibres, memePlace, figerPlan, type Place } from './plan'
 
 /** Bâtiment payé dont la construction se termine au passage du cycle `fin`. */
 /** place : case du plan où le bâtiment apparaîtra (voir plan.ts) */
-export interface Chantier { id: string; fin: number; cout: Partial<Record<ResKey, number>>; gisement?: string; place?: Case }
+export interface Chantier { id: string; fin: number; cout: Partial<Record<ResKey, number>>; gisement?: string; place?: Place }
 /** Gisement prospecté ; une Mine construite dessus le fait produire chaque mois. */
 export interface Gisement { id: string; res: ResKey; qualite: number; mine: boolean }
 export interface Etat {
@@ -27,8 +27,8 @@ export interface Etat {
   armee?: Partial<Record<Grade, number>>
   gisements?: Gisement[]
   qualites?: Partial<Record<Boisson, number>>
-  /** case choisie pour chaque exemplaire (clé « id:n », voir cleInstance) ; les autres sont placés automatiquement */
-  places?: Record<string, Case>
+  /** place choisie pour chaque exemplaire (clé « id:n », voir cleInstance) ; les autres sont placés automatiquement */
+  places?: Record<string, Place>
   /** version du plan des places : celles d'une ancienne carte sont oubliées (voir VERSION_PLAN) */
   versionPlan?: number
   /** bonus ou malus de jauges décidés par le MJ (événements) */
@@ -82,8 +82,9 @@ export const gisements = (e: Etat) => e.gisements || []
 export const gisementsLibres = (e: Etat) => gisements(e).filter(g => !g.mine && !chantiers(e).some(c => c.gisement === g.id))
 
 /* ── Plan du village (plan.ts, sur la carte du MJ de carte.ts) ── */
-/** 2 : carte du MJ ; les cases enregistrées avec l'ancienne disposition en carré ne valent plus */
-export const VERSION_PLAN = 2
+/** 2 : carte du MJ ; 3 : tailles du tableur (un bâtiment peut prendre plusieurs cases) ;
+ * les places enregistrées avec une version précédente ne valent plus */
+export const VERSION_PLAN = 3
 const planAJour = (e: Etat) => e.versionPlan === VERSION_PLAN
 export const planDe = (e: Etat) => calculerPlan(normOrdre(e), planAJour(e) ? e.places : {},
   planAJour(e) ? chantiers(e) : chantiers(e).map(c => ({ ...c, place: undefined })), gisements(e))
@@ -102,7 +103,7 @@ export function figer(e: Etat): string[] {
 
 /** Paye b et ouvre son chantier ; le bâtiment n'existe qu'une fois le chantier terminé. */
 /** repousses reçoit les bâtiments qui ont dû changer de case pour respecter la carte */
-export function lancerChantier(e: Etat, r: Regles, b: Batiment, gisement?: string, place?: Case, repousses: string[] = []): Chantier {
+export function lancerChantier(e: Etat, r: Regles, b: Batiment, gisement?: string, place?: Place, repousses: string[] = []): Chantier {
   const cout = effCost(e, r, b)
   for (const [k, n] of Object.entries(cout) as [ResKey, number][]) e.stocks[k] = (e.stocks[k] || 0) - n
   const c: Chantier = { id: b.id, fin: e.jour + dureeChantier(r, b.id), cout }
@@ -111,8 +112,11 @@ export function lancerChantier(e: Etat, r: Regles, b: Batiment, gisement?: strin
   repousses.push(...figer(e))
   const avant = planDe(e)
   ;(e.chantiers ||= []).push(c)
-  if (place && casesLibres(avant, b.id).some(x => cleCase(x) === cleCase(place))) c.place = place
-  else { const p = planDe(e).chantiers; c.place = p[p.length - 1]?.c ?? undefined }
+  if (place && placesLibres(avant, b.id).some(x => memePlace(place, x))) c.place = place
+  else {
+    const p = planDe(e).chantiers, x = p[p.length - 1]
+    c.place = x?.c ? (x.o ? [x.c[0], x.c[1], 1] : [x.c[0], x.c[1]]) : undefined
+  }
   if (!c.place) delete c.place
   repousses.push(...figer(e))
   return c

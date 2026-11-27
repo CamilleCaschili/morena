@@ -1,15 +1,22 @@
 /*
  * Plan du village sur la carte du MJ (carte.ts) : une grille de cases (i, j), i vers l'est, j vers le sud.
+ * Chaque bâtiment a la taille du tableur du MJ (largeur × longueur, en unités : 1 = une maison) ;
+ * une case fait 2 × 2 unités :
+ * - 1 × 1 (maisons, puits, étal…) : un quart de case, jusqu'à 4 par case ;
+ * - 1 × 2 ou 2 × 1 (médecin, herboristerie…) : une moitié de case, 2 par case ;
+ * - plus grand : un bloc de plusieurs cases (arrondi à la case), sans rue au milieu, tourné ou non d'un quart de tour.
  * Le cœur (maisons, ateliers, commerces) occupe les rangées entre les deux palissades, autour de la place ;
- * la production a chacune son coin : vignes et vergers au vignoble, cultures et bêtes aux champs du sud-ouest,
- * mines près de leur gisement, bois et pierre au nord.
- * Les petits bâtiments partagent une case : 4 maisons, ou 2 échoppes.
- * Une case choisie par les joueurs est gardée dans l'état du village (places, ou chantier.place).
+ * la production a chacune son coin : vignes au vignoble, cultures et bêtes aux champs du sud-ouest,
+ * mines et carrières creusées dans la montagne, bois et pierre au nord.
+ * La place choisie par les joueurs est gardée dans l'état du village (places, ou chantier.place).
  */
 import { BI, type Shape } from '../data/catalogue'
-import { caseCoeur, caseDehors, caseVignoble, casePiedMont, SITES, type P } from './carte'
+import { caseCoeur, caseDehors, caseVignoble, casePiedMont, caseRiviere, horsVallee, PALISSADES, SITES, type P } from './carte'
 
 export type Case = [number, number]
+/** place enregistrée : case du bâtiment (coin nord-ouest de son bloc) et, en 3e, 1 s'il est tourné d'un quart de tour */
+export type Place = [number, number] | [number, number, number]
+
 /** formes qui dessinent l'enceinte au lieu d'occuper une case */
 export const ENCEINTE: Shape[] = ['palissade', 'mur', 'fosse', 'porte']
 const FORMES_EXT: Shape[] = ['champ', 'verger', 'vigne', 'ruches', 'camp', 'mine', 'carriere']
@@ -19,6 +26,57 @@ export const dansEnceinte = (id: string) => !!BI[id] && ENCEINTE.includes(BI[id]
 export const exterieur = (id: string) => { const b = BI[id]; return !!b && (FORMES_EXT.includes(b.shape) || IDS_EXT.includes(b.id)) }
 /** mines et carrières : creusées dans la montagne, au pied des pentes */
 export const dansLaRoche = (id: string) => BI[id]?.shape === 'mine' || BI[id]?.shape === 'carriere'
+/** pas de place sur le plan : l'enceinte (des lignes d'une montagne à l'autre) et les routes (ce sont les rues elles-mêmes) */
+export const horsPlan = (id: string) => !BI[id] || dansEnceinte(id) || !BI[id].taille
+
+/* ── Emprise d'un bâtiment, d'après sa taille ── */
+export type Genre = 'quart' | 'demi' | 'bloc'
+export interface Emprise {
+  genre: Genre
+  /** taille du tableur, en unités : W le long de la façade, L en profondeur */
+  W: number; L: number
+  /** bloc : nombre de cases le long de la façade (cw) et en profondeur (cl) */
+  cw: number; cl: number
+}
+export function empriseDe(id: string): Emprise | null {
+  if (horsPlan(id)) return null
+  const [W, L] = BI[id].taille!
+  if (W * L <= 1) return { genre: 'quart', W, L, cw: 1, cl: 1 }
+  if (W * L <= 2) return { genre: 'demi', W, L, cw: 1, cl: 1 }
+  return { genre: 'bloc', W, L, cw: Math.ceil(W / 2), cl: Math.ceil(L / 2) }
+}
+/** bâtiments par case partagée */
+const CAP: Record<Genre, number> = { quart: 4, demi: 2, bloc: 1 }
+
+export const anneau = ([i, j]: Case) => Math.max(Math.abs(i), Math.abs(j))
+export const cleCase = ([i, j]: Case) => i + ',' + j
+/** identifiant stable d'un exemplaire : « champs:1 » est le deuxième champ dans l'ordre du village */
+export const cleInstance = (ordre: string[], k: number) => `${ordre[k]}:${ordre.slice(0, k).filter(x => x === ordre[k]).length}`
+
+/** étendue d'un bloc sur la carte, en cases : le long de x, le long de z (o = 1 : tourné d'un quart de tour) */
+export const etendue = (e: Emprise, o: number): [number, number] => o ? [e.cl, e.cw] : [e.cw, e.cl]
+function rectangle([i, j]: Case, [nx, nz]: [number, number]): Case[] {
+  const out: Case[] = []
+  for (let a = 0; a < nx; a++) for (let b = 0; b < nz; b++) out.push([i + a, j + b])
+  return out
+}
+/** sens de la vallée depuis une case du pied des montagnes : ±1 en x et en z */
+function versValleeCase([i, j]: Case): [number, number] {
+  const gx = horsVallee([i + 0.5, j]) - horsVallee([i - 0.5, j]), gz = horsVallee([i, j + 0.5]) - horsVallee([i, j - 0.5])
+  return [gx > 0 ? -1 : 1, gz > 0 ? -1 : 1]
+}
+/** mine ou carrière : la case où elle s'ouvre dans la montagne, et les cases devant elle côté vallée (son bloc) */
+function casesRoche(e: Emprise, c: Case): Case[] {
+  const [sx, sz] = versValleeCase(c)
+  return rectangle([sx > 0 ? c[0] : c[0] - e.cw + 1, sz > 0 ? c[1] : c[1] - e.cl + 1], [e.cw, e.cl])
+}
+/** cases couvertes par un bâtiment placé */
+export function casesDe(x: { id: string; c: Case | null; o: number }): Case[] {
+  const e = empriseDe(x.id)
+  if (!e || !x.c) return []
+  if (dansLaRoche(x.id)) return casesRoche(e, x.c)
+  return e.genre === 'bloc' ? rectangle(x.c, etendue(e, x.o)) : [x.c]
+}
 
 /** où chaque bâtiment de production préfère s'installer ; res : minerai du gisement d'une mine */
 function attrait(id: string, res?: string): { p: P; vigne?: boolean } {
@@ -36,139 +94,245 @@ function attrait(id: string, res?: string): { p: P; vigne?: boolean } {
   return { p: [-4, 10] }
 }
 
-/** petits bâtiments qui partagent une case : g = groupe, cap = nombre par case */
-export function groupeDe(id: string): { g: string; cap: number } | null {
-  if (id === 'maison_bois' || id === 'maison_pierre') return { g: 'maison', cap: 4 }
-  const b = BI[id]
-  if (b && (b.shape === 'maison' || b.shape === 'etal') && !b.opt.big && !exterieur(id)) return { g: 'echoppe', cap: 2 }
-  return null
+/* ── Zones de la carte ── */
+const ZONE: Case[] = []
+for (let i = -26; i <= 26; i++) for (let j = -26; j <= 26; j++) ZONE.push([i, j])
+// le cœur se remplit en partant de la place, rangée par rangée
+const SPIRALE = ZONE.filter(c => caseCoeur(c)).sort((a, b) => anneau(a) - anneau(b) || Math.atan2(a[1], a[0]) - Math.atan2(b[1], b[0]))
+const COEUR = new Set(SPIRALE.map(cleCase))
+const DEHORS = ZONE.filter(c => caseDehors(c))
+const DEHORS_S = new Set(DEHORS.map(cleCase))
+const VIGNE_S = new Set(ZONE.filter(c => caseVignoble(c)).map(cleCase))
+const PIED = ZONE.filter(c => casePiedMont(c))
+const PIED_S = new Set(PIED.map(cleCase))
+/** case hors des murs pour un bâtiment du cœur qui n'y trouve plus de place */
+const DEHORS_LIBRE = DEHORS.filter(c => !VIGNE_S.has(cleCase(c))).sort((a, b) => Math.hypot(...a) - Math.hypot(...b))
+const DEHORS_LIBRE_S = new Set(DEHORS_LIBRE.map(cleCase))
+
+/** La carte permet-elle ce bâtiment sur cette case ? (pour une mine ou une carrière : la case de son entrée) */
+export function casePermise(id: string, c: Case) {
+  const k = cleCase(c)
+  if (dansLaRoche(id)) return PIED_S.has(k)
+  if (exterieur(id)) return DEHORS_S.has(k) && (!VIGNE_S.has(k) || attrait(id).vigne === true)
+  return COEUR.has(k)
 }
-/** position dans la case (en fraction de case) et échelle d'un bâtiment qui la partage */
-export function sousCase(s: number, cap: number): { dx: number; dz: number; echelle: number } {
-  // les maisons gardent des portes à la taille des personnages, sans déborder sur les rues autour de la case
-  if (cap >= 4) return { dx: s % 2 ? 0.24 : -0.24, dz: s < 2 ? -0.24 : 0.24, echelle: 0.68 }
-  if (cap === 2) return { dx: s ? 0.24 : -0.24, dz: 0, echelle: 0.7 }
-  return { dx: 0, dz: 0, echelle: 1 }
+// colonne à l'ouest de la rue de chaque porte
+const COL_NORD = Math.round(PALISSADES.nord.porte - 0.5), COL_SUD = Math.round(PALISSADES.sud.porte - 0.5)
+/** le bloc enjamberait-il la grande rue (entre les rangées 0 et 1) ou la rue d'une porte ? */
+function coupeRue(cs: Case[]) {
+  const k = new Set(cs.map(cleCase))
+  return cs.some(([i, j]) => (j === 0 && k.has(cleCase([i, 1])))
+    || (i === COL_NORD && j <= 0 && k.has(cleCase([i + 1, j])))
+    || (i === COL_SUD && j >= 1 && k.has(cleCase([i + 1, j]))))
 }
 
-export const anneau = ([i, j]: Case) => Math.max(Math.abs(i), Math.abs(j))
-export const cleCase = ([i, j]: Case) => i + ',' + j
-/** identifiant stable d'un exemplaire : « champs:1 » est le deuxième champ dans l'ordre du village */
-export const cleInstance = (ordre: string[], k: number) => `${ordre[k]}:${ordre.slice(0, k).filter(x => x === ordre[k]).length}`
-
-/** s : place dans la case, cap : nombre de bâtiments que la case peut accueillir ; coeur : case entre les palissades */
-interface Cible { k: number; id: string; c: Case | null; s: number; cap: number; coeur: boolean }
+/** s : rang dans une case partagée ; o : 1 si le bloc est tourné ; coeur : entre les palissades */
+interface Cible { k: number; id: string; c: Case | null; o: number; s: number; coeur: boolean }
 export interface Plan {
   /** k : index dans l'ordre du village */
   bat: (Cible & { c: Case })[]
   /** k : index du chantier ; c : null pour un chantier de l'enceinte */
   chantiers: Cible[]
-  /** ce qu'il y a dans chaque case occupée */
-  contenu: Map<string, { g: string | null; n: number; cap: number }>
+  /** ce qu'il y a dans chaque case occupée : genre (case partagée ou bloc) et nombre de bâtiments */
+  contenu: Map<string, { g: Genre; n: number }>
 }
-
-/** La case peut-elle recevoir ce bâtiment ? (vide, ou partagée avec des bâtiments du même groupe) */
-export function accepte(contenu: Plan['contenu'], id: string, c: Case) {
-  const x = contenu.get(cleCase(c))
-  if (!x) return true
-  const g = groupeDe(id)
-  return !!g && x.g === g.g && x.n < x.cap
+type Contenu = Plan['contenu']
+interface Regle {
+  /** cases permises (pour une mine ou une carrière : la case de l'entrée) */
+  permise: (c: Case) => boolean
+  /** cœur du village : le bloc ne doit pas enjamber les rues fixes */
+  rues: boolean
+  /** entrées des autres mines et carrières : on garde une case d'écart */
+  roche: Case[]
 }
-/** La carte permet-elle ce bâtiment sur cette case ? */
-export const casePermise = (id: string, c: Case) => dansLaRoche(id) ? casePiedMont(c)
-  : exterieur(id) ? caseDehors(c) && (caseVignoble(c) ? attrait(id).vigne === true : true) : caseCoeur(c)
+const regleDe = (id: string, roche: Case[] = []): Regle => ({
+  // (une mine sans place au pied des montagnes a pu être mise sur un terrain ordinaire : sa place reste valable)
+  permise: dansLaRoche(id) ? c => PIED_S.has(cleCase(c)) || DEHORS_LIBRE_S.has(cleCase(c)) : c => casePermise(id, c),
+  rues: !exterieur(id), roche,
+})
+const regleDehors: Regle = { permise: c => DEHORS_LIBRE_S.has(cleCase(c)), rues: false, roche: [] }
 
-const ZONE: Case[] = []
-for (let i = -26; i <= 26; i++) for (let j = -26; j <= 26; j++) ZONE.push([i, j])
-// le cœur se remplit en partant de la place, rangée par rangée
-const SPIRALE = ZONE.filter(c => caseCoeur(c)).sort((a, b) => anneau(a) - anneau(b) || Math.atan2(a[1], a[0]) - Math.atan2(b[1], b[0]))
-const DEHORS = ZONE.filter(c => caseDehors(c))
-const PIED = ZONE.filter(c => casePiedMont(c))
-const candidats = (id: string) => dansLaRoche(id) ? PIED : exterieur(id) ? DEHORS : SPIRALE
-
-export interface ChantierPlan { id: string; place?: Case; gisement?: string }
-/** gisements : pour savoir de quel minerai est la mine d'un chantier */
-export function calculerPlan(ordre: string[], places: Record<string, Case> = {}, chantiers: ChantierPlan[] = [], gisements: { id: string; res: string }[] = []): Plan {
-  const contenu: Plan['contenu'] = new Map()
-  const prendre = (x: Cible, c: Case) => {
-    const k = cleCase(c), g = groupeDe(x.id), y = contenu.get(k)
-    if (y) { x.s = y.n; y.n++ } else { x.s = 0; contenu.set(k, { g: g?.g ?? null, n: 1, cap: g?.cap ?? 1 }) }
-    x.cap = contenu.get(k)!.cap
-    x.c = c
-    x.coeur = caseCoeur(c)
+/** cases que prendrait le bâtiment id placé en c (orientation o), ou null si la carte ou les voisins ne le permettent pas */
+function essai(contenu: Contenu, id: string, c: Case, o: number, r: Regle): Case[] | null {
+  const e = empriseDe(id)
+  if (!e || !r.permise(c)) return null
+  if (dansLaRoche(id)) {
+    if (r.roche.some(x => anneau([x[0] - c[0], x[1] - c[1]]) < 2)) return null
+    const cs = casesRoche(e, c)
+    return cs.every(x => !contenu.has(cleCase(x)) && !COEUR.has(cleCase(x)) && !caseRiviere(x)) ? cs : null
   }
+  if (e.genre !== 'bloc') {
+    const x = contenu.get(cleCase(c))
+    return !x || (x.g === e.genre && x.n < CAP[e.genre]) ? [c] : null
+  }
+  const cs = rectangle(c, etendue(e, o))
+  if (cs.some(x => contenu.has(cleCase(x)) || !r.permise(x))) return null
+  return r.rues && coupeRue(cs) ? null : cs
+}
+const orientations = (id: string) => {
+  const e = empriseDe(id)
+  return e && e.genre === 'bloc' && e.cw !== e.cl && !dansLaRoche(id) ? [0, 1] : [0]
+}
+const centre = (cs: Case[]): P => [cs.reduce((t, c) => t + c[0], 0) / cs.length, cs.reduce((t, c) => t + c[1], 0) / cs.length]
+
+/**
+ * Meilleure place parmi les cases candidates (coins nord-ouest des blocs), au plus près du point visé ;
+ * bonus : ajouté au score (plus petit = mieux).
+ */
+function chercher(contenu: Contenu, id: string, candidats: Case[], vise: P, r: Regle, bonus?: (cs: Case[]) => number): { c: Case; o: number } | null {
+  let best: { c: Case; o: number } | null = null, score = Infinity
+  for (const c of candidats) for (const o of orientations(id)) {
+    const cs = essai(contenu, id, c, o, r)
+    if (!cs) continue
+    const [mx, mz] = centre(cs), s = Math.hypot(mx - vise[0], mz - vise[1]) + (bonus?.(cs) ?? 0)
+    if (s < score - 1e-9) { score = s; best = { c, o } }
+  }
+  return best
+}
+
+function prendre(contenu: Contenu, x: Cible, c: Case, o: number) {
+  const e = empriseDe(x.id)!
+  x.c = c; x.o = orientations(x.id).includes(o) ? o : 0; x.coeur = COEUR.has(cleCase(c))
+  if (e.genre === 'bloc') {
+    x.s = 0
+    for (const k of casesDe(x)) contenu.set(cleCase(k), { g: 'bloc', n: 1 })
+    return
+  }
+  const k = cleCase(c), y = contenu.get(k)
+  if (y) { x.s = y.n; y.n++ } else { x.s = 0; contenu.set(k, { g: e.genre, n: 1 }) }
+}
+
+export interface ChantierPlan { id: string; place?: Place; gisement?: string }
+/** gisements : pour savoir de quel minerai est la mine d'un chantier */
+export function calculerPlan(ordre: string[], places: Record<string, Place> = {}, chantiers: ChantierPlan[] = [], gisements: { id: string; res: string }[] = []): Plan {
+  const contenu: Contenu = new Map()
   const bat: Cible[] = [], ch: Cible[] = []
   const coeur: Cible[] = [], prod: { x: Cible; res?: string }[] = []
-  // 1. cases choisies, si la carte les permet toujours
-  const ranger = (x: Cible, p?: Case, res?: string) => {
-    if (p && casePermise(x.id, p) && accepte(contenu, x.id, p)) prendre(x, p)
+  const roche = () => [...bat, ...ch].filter(x => x.c && dansLaRoche(x.id)).map(x => x.c!)
+  // 1. places choisies, si la carte les permet toujours
+  const ranger = (x: Cible, p?: Place, res?: string) => {
+    if (p && essai(contenu, x.id, [p[0], p[1]], p[2] ?? 0, regleDe(x.id, roche()))) prendre(contenu, x, [p[0], p[1]], p[2] ?? 0)
     else if (exterieur(x.id)) prod.push({ x, res })
     else coeur.push(x)
   }
   ordre.forEach((id, k) => {
-    if (!BI[id] || dansEnceinte(id)) return
-    const x: Cible = { k, id, c: null, s: 0, cap: 1, coeur: false }
+    if (horsPlan(id)) return
+    const x: Cible = { k, id, c: null, o: 0, s: 0, coeur: false }
     bat.push(x)
     ranger(x, places[cleInstance(ordre, k)])
   })
   chantiers.forEach((c, k) => {
-    const x: Cible = { k, id: c.id, c: null, s: 0, cap: 1, coeur: false }
+    const x: Cible = { k, id: c.id, c: null, o: 0, s: 0, coeur: false }
     ch.push(x)
-    if (BI[c.id] && !dansEnceinte(c.id)) ranger(x, c.place, gisements.find(g => g.id === c.gisement)?.res)
+    if (!horsPlan(c.id)) ranger(x, c.place, gisements.find(g => g.id === c.gisement)?.res)
   })
 
-  // 2. le cœur : d'abord les cases partagées qui ont de la place, puis autour de la place ; s'il est plein, juste dehors
+  // 2. le cœur : d'abord les cases partagées qui ont de la place, puis au plus près de la place du village ;
+  // s'il est plein, juste dehors
   for (const x of coeur) {
-    const g = groupeDe(x.id)
-    const c = (g && SPIRALE.find(c => contenu.get(cleCase(c))?.g === g.g && accepte(contenu, x.id, c)))
-      || SPIRALE.find(c => !contenu.has(cleCase(c)))
-      || DEHORS.filter(c => !caseVignoble(c) && !contenu.has(cleCase(c))).sort((a, b) => Math.hypot(...a) - Math.hypot(...b))[0]
-    if (c) prendre(x, c)
+    const e = empriseDe(x.id)!, r = regleDe(x.id)
+    let p: { c: Case; o: number } | null = null
+    if (e.genre !== 'bloc') {
+      const c = SPIRALE.find(c => contenu.get(cleCase(c))?.g === e.genre && essai(contenu, x.id, c, 0, r))
+        || SPIRALE.find(c => !contenu.has(cleCase(c)))
+      if (c) p = { c, o: 0 }
+    } else p = chercher(contenu, x.id, SPIRALE, [0, 0], r)
+    if (!p) p = chercher(contenu, x.id, DEHORS_LIBRE, [0, 0], regleDehors)
+    if (p) prendre(contenu, x, p.c, p.o)
   }
-  // 3. la production, au plus près de son coin de la carte ; deux mines ou carrières creusées
-  // dans le même flanc gardent une case d'écart
-  const roche: Case[] = [...bat, ...ch].filter(x => x.c && dansLaRoche(x.id)).map(x => x.c!)
+  // 3. la production, au plus près de son coin de la carte ; vignes et vergers dans le vignoble ;
+  // deux mines ou carrières creusées dans le même flanc gardent une case d'écart
   for (const { x, res } of prod) {
     const a = attrait(x.id, res)
-    let meilleur: Case | null = null, score = Infinity
-    for (const c of candidats(x.id)) {
-      if (contenu.has(cleCase(c)) || !casePermise(x.id, c) || (dansLaRoche(x.id) && roche.some(r => anneau([r[0] - c[0], r[1] - c[1]]) < 2))) continue
-      const s = Math.hypot(c[0] - a.p[0], c[1] - a.p[1]) + (caseVignoble(c) ? (a.vigne ? -100 : 30) : 0)
-      if (s < score) { score = s; meilleur = c }
-    }
-    // aucune case au pied d'une montagne : la mine ou la carrière prend une case ordinaire hors des murs
-    if (!meilleur && dansLaRoche(x.id)) for (const c of DEHORS) {
-      if (contenu.has(cleCase(c)) || caseVignoble(c)) continue
-      const s = Math.hypot(c[0] - a.p[0], c[1] - a.p[1])
-      if (s < score) { score = s; meilleur = c }
-    }
-    if (meilleur) { prendre(x, meilleur); if (dansLaRoche(x.id)) roche.push(meilleur) }
+    const vigne = a.vigne ? (cs: Case[]) => -20 * cs.filter(c => VIGNE_S.has(cleCase(c))).length / cs.length : undefined
+    let p = chercher(contenu, x.id, dansLaRoche(x.id) ? PIED : DEHORS, a.p, regleDe(x.id, roche()), vigne)
+    // plus de place dans son coin (pied des montagnes, vignoble…) : un terrain ordinaire hors des murs
+    if (!p) p = chercher(contenu, x.id, DEHORS_LIBRE, a.p, regleDehors)
+    if (p) prendre(contenu, x, p.c, p.o)
   }
   return { bat: bat.filter(x => x.c) as Plan['bat'], chantiers: ch, contenu }
 }
 
-/** Cases où l'on peut poser le bâtiment id : permises par la carte, et libres (ou partagées avec le même groupe). */
-export function casesLibres(p: Plan, id: string): Case[] {
-  const roche = dansLaRoche(id) ? [...p.bat, ...p.chantiers].filter(x => x.c && dansLaRoche(x.id)).map(x => x.c!) : []
-  return candidats(id).filter(c => casePermise(id, c) && accepte(p.contenu, id, c) && !roche.some(r => anneau([r[0] - c[0], r[1] - c[1]]) < 2))
+/* ── Choisir une place à la main ── */
+/** place proposée : case (coin nord-ouest), orientation, et cases couvertes */
+export interface Option { c: Case; o: number; cases: Case[] }
+export const memePlace = (p: Place | undefined, x: { c: Case; o: number }) => !!p && p[0] === x.c[0] && p[1] === x.c[1] && (p[2] ?? 0) === x.o
+/** Instance du plan : bâtiment (index dans l'ordre) ou chantier (son index). */
+export interface Reperee { k: number; chantier: boolean }
+const trouver = (p: Plan, r: Reperee) => r.chantier ? p.chantiers.find(x => x.k === r.k) : p.bat.find(x => x.k === r.k)
+
+/** Places où l'on peut poser le bâtiment id ; sans : le bâtiment déplacé, dont la place actuelle compte comme libre. */
+export function placesLibres(p: Plan, id: string, sans?: Reperee): Option[] {
+  const contenu: Contenu = new Map([...p.contenu].map(([k, v]) => [k, { ...v }]))
+  const moi = sans ? trouver(p, sans) : undefined
+  if (moi?.c) for (const c of casesDe(moi)) {
+    const k = cleCase(c), y = contenu.get(k)
+    if (!y) continue
+    if (y.g === 'bloc' || y.n <= 1) contenu.delete(k); else y.n--
+  }
+  const roche = [...p.bat, ...p.chantiers].filter(x => x !== moi && x.c && dansLaRoche(x.id)).map(x => x.c!)
+  const r = regleDe(id, roche), out: Option[] = []
+  for (const c of dansLaRoche(id) ? PIED : exterieur(id) ? DEHORS : SPIRALE) for (const o of orientations(id)) {
+    const cs = essai(contenu, id, c, o, r)
+    if (cs) out.push({ c, o, cases: cs })
+  }
+  return out
 }
 
 /**
- * Enregistre la case actuelle de chaque bâtiment et chantier : plus rien ne bouge ensuite.
- * Renvoie les bâtiments qui ont changé de case pour respecter la carte.
+ * Enregistre la place actuelle de chaque bâtiment et chantier : plus rien ne bouge ensuite.
+ * Renvoie les bâtiments qui ont changé de place pour respecter la carte.
  */
-export function figerPlan(ordre: string[], places: Record<string, Case>, chantiers: ChantierPlan[], gisements: { id: string; res: string }[] = []): string[] {
+export function figerPlan(ordre: string[], places: Record<string, Place>, chantiers: ChantierPlan[], gisements: { id: string; res: string }[] = []): string[] {
   const p = calculerPlan(ordre, places, chantiers, gisements)
   const bouges: string[] = []
+  const vers = (x: Cible): Place => x.o ? [x.c![0], x.c![1], 1] : [x.c![0], x.c![1]]
   for (const x of p.bat) {
     const k = cleInstance(ordre, x.k), avant = places[k]
-    if (avant && cleCase(avant) !== cleCase(x.c)) bouges.push(x.id)
-    places[k] = x.c
+    if (avant && !memePlace(avant, x as { c: Case; o: number })) bouges.push(x.id)
+    places[k] = vers(x)
   }
   for (const x of p.chantiers) if (x.c) {
     const avant = chantiers[x.k].place
-    if (avant && cleCase(avant) !== cleCase(x.c)) bouges.push(x.id)
-    chantiers[x.k].place = x.c
+    if (avant && !memePlace(avant, x as { c: Case; o: number })) bouges.push(x.id)
+    chantiers[x.k].place = vers(x)
   }
   return bouges
+}
+
+/* ── Terrain de chaque bâtiment, pour la 3D ── */
+export interface Terrain {
+  /** rectangle du terrain, en cases (bords des cases ou milieux) */
+  x0: number; x1: number; z0: number; z1: number
+  /** façade tournée vers +z (0), +x (π/2), −z (π) ou −x (−π/2) : rotation du modèle autour de y */
+  theta: number
+  /** côtés bordés par une rue pavée : ouest, est, nord, sud */
+  rues: [boolean, boolean, boolean, boolean]
+}
+/** parmi les orientations permises, celle dont la façade regarde le mieux vers la place du village (0, 0) */
+function versPlace(cx: number, cz: number, choix: number[]) {
+  let best = choix[0], d = -Infinity
+  for (const t of choix) { const v = -Math.sin(t) * cx - Math.cos(t) * cz; if (v > d + 1e-9) { d = v; best = t } }
+  return best
+}
+export function terrainDe(x: { id: string; c: Case; o: number; s: number; coeur: boolean }): Terrain {
+  const e = empriseDe(x.id)!, [i, j] = x.c, r = x.coeur
+  if (e.genre === 'bloc') {
+    const cs = casesDe(x)
+    const x0 = Math.min(...cs.map(c => c[0])) - 0.5, x1 = Math.max(...cs.map(c => c[0])) + 0.5
+    const z0 = Math.min(...cs.map(c => c[1])) - 0.5, z1 = Math.max(...cs.map(c => c[1])) + 0.5
+    const theta = versPlace((x0 + x1) / 2, (z0 + z1) / 2, x.o ? [Math.PI / 2, -Math.PI / 2] : [0, Math.PI])
+    return { x0, x1, z0, z1, theta, rues: [r, r, r, r] }
+  }
+  if (e.genre === 'quart') {
+    // la maison regarde la rue d'un des deux côtés extérieurs de son quart, celui qui est le plus tourné vers la place
+    const sx = x.s % 2 ? 1 : -1, sz = x.s < 2 ? -1 : 1
+    const x0 = sx < 0 ? i - 0.5 : i, z0 = sz < 0 ? j - 0.5 : j
+    const theta = versPlace(i + sx * 0.25, j + sz * 0.25, [sx > 0 ? Math.PI / 2 : -Math.PI / 2, sz > 0 ? 0 : Math.PI])
+    return { x0, x1: x0 + 0.5, z0, z1: z0 + 0.5, theta, rues: [r && sx < 0, r && sx > 0, r && sz < 0, r && sz > 0] }
+  }
+  // moitié ouest ou est de la case : en profondeur, façade au nord ou au sud ; en largeur, façade sur la rue de côté
+  const sx = x.s ? 1 : -1, x0 = sx < 0 ? i - 0.5 : i
+  const theta = e.W <= e.L ? versPlace(i + sx * 0.25, j, [0, Math.PI]) : (sx > 0 ? Math.PI / 2 : -Math.PI / 2)
+  return { x0, x1: x0 + 0.5, z0: j - 0.5, z1: j + 0.5, theta, rues: [r && sx < 0, r && sx > 0, r, r] }
 }

@@ -101,7 +101,7 @@ async function construire(b: Batiment, choisirPlace = false) {
             <span v-if="c.enChantier" class="compte chantier" title="En construction">{{ c.enChantier > 1 ? c.enChantier + ' chantiers' : 'chantier' }}</span>
             <span v-if="c.nb" class="compte" title="Déjà construit">×{{ c.nb }}</span>
           </div>
-          <div class="meta">{{ CATS[b.cat] }}<template v-if="b.empl !== 'T'"> · {{ EMPL[b.empl] }}</template></div>
+          <div class="meta">{{ CATS[b.cat] }}<template v-if="b.empl !== 'T'"> · {{ EMPL[b.empl] }}</template><template v-if="b.taille"> · <span title="Largeur × longueur (1 = la place d’une maison)">taille {{ b.taille[0] }} × {{ b.taille[1] }}</span></template></div>
           <div class="couts">
             <span v-for="x in c.couts" :key="x.k" class="cout" :class="{ non: x.manque, mod: x.modifie }" :title="`Vous avez ${x.a}`">
               <s v-if="x.modifie">{{ x.base }}</s> {{ x.val }} {{ RL[x.k].toLowerCase() }}<template v-if="x.manque"> ({{ x.a }})</template>

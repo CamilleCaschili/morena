@@ -4,9 +4,9 @@ import { mat, fonce } from './batiments'
 /* Petit personnage médiéval pour la balade (modelé en mètres, regard vers +z).
    Son apparence vient d'une « tenue » (Skin) : couleurs, coiffure, armure, accessoires. */
 
-/** Le personnage est réduit à l'échelle des bâtiments du village (portes de 1,4 à 2 m) :
- * modelé à 2,1 m de haut avec sa coiffure, il en mesure environ 1,5 dans la scène. */
-export const TAILLE_PERSO = 0.7
+/** Le personnage est à l'échelle des bâtiments du village (portes de 1,9 m pour les maisons, plus pour les grands) :
+ * modelé à 2,1 m de haut avec sa coiffure, il mesure environ 1,7 m dans la scène. */
+export const TAILLE_PERSO = 0.8
 
 const TUNIQUES = [0xb3352b, 0x3f5f80, 0x4f6b45, 0xd4a02a, 0x7a3a8a, 0xc0703a, 0x2f6f6f, 0x8a6a48]
 

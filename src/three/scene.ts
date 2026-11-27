@@ -5,7 +5,7 @@ import { BI } from '../data/catalogue'
 import { construireLigne, demiPorte, ECHELLE, ENCEINTE, matFenetre, matEau, rayon, appliquerSaison, teinteSaison, NEIGE } from './batiments'
 import { construireBatiment, construireChantier } from './modeles'
 import type { Saison } from '../logic/calendrier'
-import { cleCase, sousCase, dansLaRoche, type Case, type Plan } from '../logic/plan'
+import { cleCase, casesDe, terrainDe, dansLaRoche, type Case, type Plan, type Option } from '../logic/plan'
 import { PALISSADES, ROUTE_PLAINES, ROUTE_NORD, LARGEUR_RIVIERE, CHAMPS, MONTAGNES, ESPACEMENT, horsVallee, casePiedMont, montagneContre, distLigne, dansPolygone, type P } from '../logic/carte'
 import { ajouterLigne, fusionLignes, ruban, construirePont, croiserRiviere, passagesRiviere, distRiviereLisse, hauteurSol, versVallee, adoucir, COURS, S, TAILLE_SOL, CARREAUX_SOL } from './terrain'
 import { construirePerso, animerPerso, libererPerso, couleurDe, TAILLE_PERSO, type Perso } from './perso'
@@ -40,9 +40,9 @@ const matsTaille = [0xbab5aa, 0xa9a397, 0x8f897d].map(color => { const m = new T
 /**
  * Rues du cœur qui ne touchent pas le reste du réseau (une case isolée a son carré de rues à elle) :
  * on les relie par le plus court chemin le long des bords des cases, en évitant les virages et la rivière.
- * rues : arêtes du quadrillage (voir setVillage), modifié sur place.
+ * rues : arêtes du quadrillage (voir setVillage), modifié sur place ; interdites : arêtes qui traversent un bâtiment.
  */
-function relierIlots(rues: Set<string>, PN: { z: number; porte: number }, PS: { z: number; porte: number }) {
+function relierIlots(rues: Set<string>, PN: { z: number; porte: number }, PS: { z: number; porte: number }, interdites: Set<string>) {
   const cle = (a: number, b: number) => a + ',' + b
   const voisins = (k: string): [string, string][] => {
     const [a, b] = k.split(',').map(Number)
@@ -89,7 +89,7 @@ function relierIlots(rues: Set<string>, PN: { z: number; porte: number }, PS: { 
       meilleur.set(k, x.cout)
       voisins(x.n).forEach(([v, e], d) => {
         const [a, b] = v.split(',').map(Number)
-        if (b < bMin || b > bMax || Math.abs(a) > 30) return
+        if (b < bMin || b > bMax || Math.abs(a) > 30 || interdites.has(e)) return
         // arête déjà pavée : gratuite ; sinon une case, plus un virage, plus la rivière à franchir
         const [ea, eb] = e.slice(1).split(',').map(Number)
         const mx = (ea - 0.5 + (e[0] === 'h' ? 0.5 : 0)) * S, mz = (eb - 0.5 + (e[0] === 'v' ? 0.5 : 0)) * S
@@ -274,6 +274,7 @@ export class VillageScene {
   private rotatifs: THREE.Object3D[] = []
   private collisions: Collision[] = []
   private anneau: THREE.Mesh
+  private tailleAnneau = 1
   private signature = ''
   private signatureDecor = ''
   private saison: Saison = 'ete'
@@ -409,11 +410,12 @@ export class VillageScene {
 
     // les défenses (palissade, muraille, fossé, portes) forment l'enceinte ; le reste occupe les cases du plan
     const items = ordre.map((id, i) => ({ id, i, b: BI[id] })).filter(x => x.b)
-    const parcelles = plan.bat.map(x => ({ id: x.id, i: x.k, b: BI[x.id], c: x.c, coeur: x.coeur, sc: sousCase(x.s, x.cap) })).filter(x => x.b)
+    const parcelles = plan.bat.filter(x => BI[x.id])
     const defenses = items.filter(x => ENCEINTE.includes(x.b.shape))
-    // un chantier occupe la parcelle où son bâtiment apparaîtra une fois terminé
-    const enChantier = plan.chantiers.map(x => ({ id: x.id, k: x.k, b: BI[x.id], c: x.c, coeur: x.coeur, sc: sousCase(x.s, x.cap) })).filter(x => x.b)
-    const chantiersParcelle = enChantier.filter(x => x.c)
+    // un chantier occupe le terrain où son bâtiment apparaîtra une fois terminé
+    const enChantier = plan.chantiers.filter(x => BI[x.id])
+    const chantiersParcelle = enChantier.filter(x => x.c) as (typeof enChantier[number] & { c: Case })[]
+    // chantiers sans terrain (enceinte, routes) : matériaux entreposés devant la porte sud
     const chantiersEnceinte = enChantier.filter(x => !x.c)
     // mines et carrières font partie de la montagne : l'entrée (ou le front de taille) est tournée vers la vallée,
     // posée au niveau du sol, et une vraie montagne s'élève juste derrière, son pied collé à l'entrée
@@ -500,46 +502,66 @@ export class VillageScene {
       const b = new THREE.Box3().setFromObject(g)
       pieds.push({ x: (b.min.x + b.max.x) / 2, z: (b.min.z + b.max.z) / 2, hx: (b.max.x - b.min.x) / 2, hz: (b.max.z - b.min.z) / 2, coeur })
     }
-    parcelles.forEach(({ id, i, b, c, sc, coeur }) => {
-      // les petits bâtiments partagent la case (4 maisons, 2 échoppes) : décalés et un peu plus petits
-      const x = (c[0] + sc.dx) * S, z = (c[1] + sc.dz) * S, e = ECHELLE * sc.echelle
-      const theta = (c[0] === 0 && c[1] === 0) ? 0 : Math.round(Math.atan2(-c[0], -c[1]) / (Math.PI / 2)) * (Math.PI / 2)
-      // posé directement sur l'herbe, sans terrain battu
-      const g = construireBatiment(id, i + 1)
-      g.position.set(x, 0, z)
-      g.scale.setScalar(e)
-      g.rotation.y = theta
-      if (dansLaRoche(id)) dansRoche(g, id, x, z, e)
-      g.userData.index = i
-      g.userData.id = id
+    // parties pleines d'un bâtiment (userData.solide : rectangles x, z, w, d en unités du modèle) : on ne les traverse pas en balade
+    const murs = (g: THREE.Object3D) => {
       g.updateMatrixWorld(true)
-      for (const p of g.userData.smoke as THREE.Vector3[]) this.emetteurs.push({ p: g.localToWorld(p.clone()), t: Math.random() * 2 })
-      this.rotatifs.push(...(g.userData.spin as THREE.Object3D[]))
-      // (une mine ou une carrière a pu glisser contre le flanc de sa montagne)
-      const r = rayon(b.shape) * e
-      if (r) this.collisions.push({ x: g.position.x, z: g.position.z, r })
-      emprise(g, coeur)
-      this.groupeBat.add(g)
-      this.cliquables.push(g)
-    })
-    const placerChantier = (id: string, k: number, x: number, z: number, theta: number, echelle = 1) => {
-      const g = construireChantier(id, 500 + k)
-      g.position.set(x, 0, z)
-      g.scale.setScalar(ECHELLE * echelle)
-      g.rotation.y = theta
-      if (dansLaRoche(id)) dansRoche(g, id, x, z, ECHELLE * echelle, true)
-      g.userData.index = INDEX_CHANTIER + k
-      g.userData.id = id
-      g.userData.chantier = true
-      this.collisions.push({ x: g.position.x, z: g.position.z, r: 1.4 * ECHELLE * echelle })
+      const rects = (g.userData.solide as { x: number; z: number; w: number; d: number }[] | undefined) ?? []
+      for (const r of rects) {
+        const a = g.localToWorld(new THREE.Vector3(r.x - r.w / 2, 0, r.z - r.d / 2)), b = g.localToWorld(new THREE.Vector3(r.x + r.w / 2, 0, r.z + r.d / 2))
+        const x0 = Math.min(a.x, b.x), x1 = Math.max(a.x, b.x), z0 = Math.min(a.z, b.z), z1 = Math.max(a.z, b.z)
+        // une rangée de cercles le long du grand côté
+        const lx = x1 - x0, lz = z1 - z0, rr = Math.min(lx, lz) / 2, n = Math.max(1, Math.round(Math.max(lx, lz) / Math.max(0.5, 2 * rr)))
+        for (let k = 0; k < n; k++) {
+          const t = (k + 0.5) / n
+          this.collisions.push(lx >= lz ? { x: x0 + lx * t, z: (z0 + z1) / 2, r: rr } : { x: (x0 + x1) / 2, z: z0 + lz * t, r: rr })
+        }
+      }
+    }
+    // terrain de chaque bâtiment (plan.ts) : il en occupe toute la surface, sans déborder sur les rues ;
+    // posé directement sur l'herbe, sans terrain battu
+    const MARGE_RUE = 1.2, MARGE_VOISIN = 0.35, MARGE_DEHORS = 0.6
+    const poser = (x: typeof parcelles[number], chantier: boolean) => {
+      const t = terrainDe(x)
+      const marge = (rue: boolean) => (!x.coeur ? MARGE_DEHORS : rue ? MARGE_RUE : MARGE_VOISIN) / S
+      const ux0 = t.x0 + marge(t.rues[0]), ux1 = t.x1 - marge(t.rues[1]), uz0 = t.z0 + marge(t.rues[2]), uz1 = t.z1 - marge(t.rues[3])
+      const cx = (ux0 + ux1) / 2 * S, cz = (uz0 + uz1) / 2 * S, sx = (ux1 - ux0) * S, sz = (uz1 - uz0) * S
+      // dimensions du terrain dans le repère du bâtiment (façade vers +z), en unités du modèle
+      const tourne = Math.abs(Math.sin(t.theta)) > 0.5
+      const lot = { w: (tourne ? sz : sx) / ECHELLE, d: (tourne ? sx : sz) / ECHELLE }
+      const roche = dansLaRoche(x.id)
+      const g = chantier ? construireChantier(x.id, 500 + x.k, roche ? undefined : lot) : construireBatiment(x.id, x.k + 1, roche ? undefined : lot)
+      g.position.set(cx, 0, cz)
+      g.scale.setScalar(ECHELLE)
+      g.rotation.y = t.theta
+      // mine ou carrière : l'entrée s'ouvre dans le flanc de la montagne contre laquelle est sa case
+      if (roche) dansRoche(g, x.id, x.c[0] * S, x.c[1] * S, ECHELLE, chantier)
+      g.userData.index = chantier ? INDEX_CHANTIER + x.k : x.k
+      g.userData.id = x.id
+      if (chantier) g.userData.chantier = true
+      g.userData.rayon = Math.hypot(sx, sz) / 2
+      g.updateMatrixWorld(true)
+      for (const p of (g.userData.smoke as THREE.Vector3[] | undefined) ?? []) this.emetteurs.push({ p: g.localToWorld(p.clone()), t: Math.random() * 2 })
+      this.rotatifs.push(...((g.userData.spin as THREE.Object3D[] | undefined) ?? []))
+      if (roche) this.collisions.push({ x: g.position.x, z: g.position.z, r: rayon(BI[x.id].shape) * ECHELLE })
+      else murs(g)
+      emprise(g, x.coeur)
       this.groupeBat.add(g)
       this.cliquables.push(g)
     }
-    chantiersParcelle.forEach(({ id, k, c, sc, coeur }) => {
-      const x = (c![0] + sc.dx) * S, z = (c![1] + sc.dz) * S
-      placerChantier(id, k, x, z, (c![0] === 0 && c![1] === 0) ? 0 : Math.round(Math.atan2(-c![0], -c![1]) / (Math.PI / 2)) * (Math.PI / 2), sc.echelle)
-      emprise(this.cliquables[this.cliquables.length - 1], coeur)
-    })
+    parcelles.forEach(x => poser(x, false))
+    chantiersParcelle.forEach(x => poser(x, true))
+    const placerChantier = (id: string, k: number, x: number, z: number, theta: number) => {
+      const g = construireChantier(id, 500 + k)
+      g.position.set(x, 0, z)
+      g.scale.setScalar(ECHELLE)
+      g.rotation.y = theta
+      g.userData.index = INDEX_CHANTIER + k
+      g.userData.id = id
+      g.userData.chantier = true
+      this.collisions.push({ x: g.position.x, z: g.position.z, r: 1.4 * ECHELLE })
+      this.groupeBat.add(g)
+      this.cliquables.push(g)
+    }
 
     // ── rues pavées : autour de chaque case du cœur, et la grande rue qui relie les deux portes ──
     const LARGEUR = 1.8, PAS = 0.42
@@ -552,7 +574,7 @@ export class VillageScene {
     const PN = PALISSADES.nord, PS = PALISSADES.sud
     const avecEnceinte = defenses.length > 0
     const pave = new Map<string, [number, number][]>()
-    const occupees = [...parcelles, ...chantiersParcelle] as { c: Case | null; coeur: boolean }[]
+    const occupees = [...parcelles, ...chantiersParcelle]
     // les rues suivent les bords des cases : un quadrillage dont les nœuds sont les coins des cases,
     // (x, z) = (a − 0,5 ; b − 0,5) en cases ; une rue est une suite d'arêtes d'un coin au suivant
     const rues = new Set<string>()
@@ -563,17 +585,30 @@ export class VillageScene {
       else for (let b = Math.min(b1, b2); b < Math.max(b1, b2); b++) rues.add(arete(a1, b, false))
     }
     let xmin = Math.min(PN.porte, PS.porte), xmax = Math.max(PN.porte, PS.porte)
-    for (const { c } of occupees.filter(x => x.coeur && x.c)) {
-      const [i, j] = c!
-      xmin = Math.min(xmin, i - 0.5); xmax = Math.max(xmax, i + 0.5)
-      ligne(i - 0.5, j - 0.5, i + 0.5, j - 0.5); ligne(i - 0.5, j + 0.5, i + 0.5, j + 0.5)
-      ligne(i - 0.5, j - 0.5, i - 0.5, j + 0.5); ligne(i + 0.5, j - 0.5, i + 0.5, j + 0.5)
+    // pas de rue entre deux cases d'un même bâtiment (bloc de plusieurs cases, au cœur ou dehors)
+    const interdites = new Set<string>()
+    for (const x of occupees) {
+      const cs = casesDe(x), dans = new Set(cs.map(cleCase))
+      for (const [i, j] of cs) {
+        if (dans.has(cleCase([i + 1, j]))) interdites.add(arete(i + 1, j, false))
+        if (dans.has(cleCase([i, j + 1]))) interdites.add(arete(i, j + 1, true))
+      }
+      if (!x.coeur) continue
+      // une rue fait le tour de chaque bâtiment du cœur (d'une case partagée, ou de tout son bloc)
+      for (const [i, j] of cs) {
+        xmin = Math.min(xmin, i - 0.5); xmax = Math.max(xmax, i + 0.5)
+        if (!dans.has(cleCase([i, j - 1]))) ligne(i - 0.5, j - 0.5, i + 0.5, j - 0.5)
+        if (!dans.has(cleCase([i, j + 1]))) ligne(i - 0.5, j + 0.5, i + 0.5, j + 0.5)
+        if (!dans.has(cleCase([i - 1, j]))) ligne(i - 0.5, j - 0.5, i - 0.5, j + 0.5)
+        if (!dans.has(cleCase([i + 1, j]))) ligne(i + 0.5, j - 0.5, i + 0.5, j + 0.5)
+      }
     }
     // grande rue est-ouest (elle franchit la rivière sur un pont), et les rues des deux portes
     ligne(xmin, 0.5, xmax, 0.5)
     ligne(PN.porte, PN.z, PN.porte, 0.5)
     ligne(PS.porte, 0.5, PS.porte, PS.z)
-    relierIlots(rues, PN, PS)
+    for (const k of interdites) rues.delete(k)
+    relierIlots(rues, PN, PS, interdites)
     for (const k of rues) {
       const [a, b] = k.slice(1).split(',').map(Number), x = (a - 0.5) * S, z = (b - 0.5) * S
       if (k[0] === 'h') ajouterLigne(pave, x, z, x + S, z); else ajouterLigne(pave, x, z, x, z + S)
@@ -592,7 +627,9 @@ export class VillageScene {
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), ech = new THREE.Vector3(), p = new THREE.Vector3(), coul = new THREE.Color()
     const haut = new THREE.Vector3(0, 1, 0)
     let np = 0
-    bandes.forEach((b, ib) => {
+    // les rues ne sont pavées qu'une fois la « Route pavée reliant les quartiers » construite ; avant, ce sont des rues de terre
+    const pavee = ordre.includes('route')
+    if (pavee) bandes.forEach((b, ib) => {
       const lg = b.lg, nl = Math.floor(lg / PAS)
       for (let i = 0; i < nl; i++) for (let j = 0; j < nt; j++) {
         const h = Math.sin((ib * 977 + i * 131 + j * 17) * 12.9898) * 43758.5453
@@ -758,38 +795,50 @@ export class VillageScene {
     fusionnerStatiques(this.groupeBat, this.cliquables)
     this.boites = this.cliquables.filter(g => !g.userData.ancre).map(g => new THREE.Box3().setFromObject(g))
     this.decor(empl)
+    this.degagerForet(pieds)
     this.materiaux(this.groupeBat); this.materiaux(this.groupeDecor); this.alleger()
     this.setSaison(this.saison)
     if (premier) this.cadrer()
   }
 
-  /* ───────── Choix d'une case pour placer un bâtiment ───────── */
-  private placement: { cases: Set<string>; groupe: THREE.Group; survol: THREE.Mesh; choisir: (c: Case) => void } | null = null
-  /** cases : cases libres à proposer (null pour quitter) ; choisir est appelé au clic sur l'une d'elles */
-  setPlacement(cases: Case[] | null, choisir?: (c: Case) => void) {
+  /* ───────── Choix d'une place pour poser un bâtiment ───────── */
+  private placement: { parCase: Map<string, Option[]>; groupe: THREE.Group; survol: THREE.Mesh; choisir: (o: Option) => void } | null = null
+  /** options : places libres à proposer (null pour quitter), chacune avec les cases qu'elle couvre ;
+   * choisir est appelé au clic sur l'une d'elles */
+  setPlacement(options: Option[] | null, choisir?: (o: Option) => void) {
     if (this.placement) { this.scene.remove(this.placement.groupe); this.libérer(this.placement.groupe); this.placement = null }
     this.renderer.domElement.style.cursor = ''
-    if (!cases || !choisir) return
+    if (!options || !choisir) return
+    // en vert, toutes les cases où le bâtiment peut aller ; en jaune, la place qu'il prendrait sous le pointeur
+    const parCase = new Map<string, Option[]>()
+    for (const o of options) for (const c of o.cases) { const k = cleCase(c); (parCase.get(k) ?? parCase.set(k, []).get(k)!).push(o) }
     const groupe = new THREE.Group()
     const geo = new THREE.PlaneGeometry(S * 0.84, S * 0.84).rotateX(-Math.PI / 2)
-    const im = new THREE.InstancedMesh(geo, new THREE.MeshBasicMaterial({ color: 0x7fe08a, transparent: true, opacity: 0.32, depthWrite: false }), cases.length)
+    const im = new THREE.InstancedMesh(geo, new THREE.MeshBasicMaterial({ color: 0x7fe08a, transparent: true, opacity: 0.32, depthWrite: false }), Math.max(1, parCase.size))
     const m4 = new THREE.Matrix4()
-    cases.forEach((c, k) => im.setMatrixAt(k, m4.makeTranslation(c[0] * S, 0.06, c[1] * S)))
-    const survol = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0xffd23f, transparent: true, opacity: 0.6, depthWrite: false }))
+    ;[...parCase.keys()].forEach((k, n) => { const [i, j] = k.split(',').map(Number); im.setMatrixAt(n, m4.makeTranslation(i * S, 0.06, j * S)) })
+    im.count = parCase.size
+    const survol = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffd23f, transparent: true, opacity: 0.6, depthWrite: false }))
     survol.visible = false
     groupe.add(im, survol)
     this.scene.add(groupe)
-    this.placement = { cases: new Set(cases.map(cleCase)), groupe, survol, choisir }
+    this.placement = { parCase, groupe, survol, choisir }
   }
-  /** case libre sous le pointeur, ou null */
-  private caseVisee(x: number, y: number): Case | null {
+  /** place libre sous le pointeur : parmi celles qui couvrent la case visée, celle dont le centre est le plus proche */
+  private placeVisee(x: number, y: number): Option | null {
     if (!this.placement) return null
     const rc = new THREE.Raycaster()
     rc.setFromCamera(this.ndc(x, y), this.camera)
     const p = rc.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Vector3())
     if (!p) return null
-    const c: Case = [Math.round(p.x / S), Math.round(p.z / S)]
-    return this.placement.cases.has(cleCase(c)) ? c : null
+    const px = p.x / S, pz = p.z / S
+    let best: Option | null = null, d = Infinity
+    for (const o of this.placement.parCase.get(cleCase([Math.round(px), Math.round(pz)])) ?? []) {
+      const cx = o.cases.reduce((t, c) => t + c[0], 0) / o.cases.length, cz = o.cases.reduce((t, c) => t + c[1], 0) / o.cases.length
+      const e = Math.hypot(cx - px, cz - pz)
+      if (e < d) { d = e; best = o }
+    }
+    return best
   }
 
   /* ───────── Saisons ───────── */
@@ -967,7 +1016,7 @@ export class VillageScene {
       placés++
     }
     for (const im of [tronc, bas, haut]) { im.count = placés; im.castShadow = true; im.receiveShadow = true; this.groupeDecor.add(im) }
-    this.foret = { ims: [tronc, bas, haut], n: placés }
+    this.foret = { ims: [tronc, bas, haut], n: placés, base: [tronc, bas, haut].map(im => im.instanceMatrix.array.slice() as Float32Array) }
     for (const im of [bas, haut]) {
       const m = im.material as THREE.MeshStandardMaterial
       m.userData.decor = true
@@ -1114,6 +1163,8 @@ export class VillageScene {
     this.anneau.visible = true
     const p = (g.userData.ancre as THREE.Vector3 | undefined) ?? g.position
     this.anneau.position.set(p.x, 0.05, p.z)
+    // l'anneau entoure tout le terrain d'un grand bâtiment
+    this.tailleAnneau = Math.max(1, ((g.userData.rayon as number | undefined) ?? 0) / (2.15 * ECHELLE))
     if (this.mode === 'maquette') this.cible = p.clone()
   }
 
@@ -1185,10 +1236,15 @@ export class VillageScene {
       return
     }
     if (this.placement && e.pointerType === 'mouse') {
-      const c = this.caseVisee(e.clientX, e.clientY), sv = this.placement.survol
-      sv.visible = !!c
-      if (c) sv.position.set(c[0] * S, 0.07, c[1] * S)
-      this.renderer.domElement.style.cursor = c ? 'pointer' : 'not-allowed'
+      const o = this.placeVisee(e.clientX, e.clientY), sv = this.placement.survol
+      sv.visible = !!o
+      if (o) {
+        const is = o.cases.map(c => c[0]), js = o.cases.map(c => c[1])
+        const i0 = Math.min(...is), i1 = Math.max(...is), j0 = Math.min(...js), j1 = Math.max(...js)
+        sv.position.set((i0 + i1) / 2 * S, 0.07, (j0 + j1) / 2 * S)
+        sv.scale.set((i1 - i0 + 0.92) * S, 1, (j1 - j0 + 0.92) * S)
+      }
+      this.renderer.domElement.style.cursor = o ? 'pointer' : 'not-allowed'
       return
     }
     if (e.pointerType === 'mouse' && this.onHover) {
@@ -1206,8 +1262,8 @@ export class VillageScene {
     const clic = this.ptr.bouge < 8
     this.ptr = null
     if (clic && e.type === 'pointerup' && this.placement) {
-      const c = this.caseVisee(e.clientX, e.clientY)
-      if (c) this.placement.choisir(c)
+      const o = this.placeVisee(e.clientX, e.clientY)
+      if (o) this.placement.choisir(o)
       return
     }
     if (clic && e.type === 'pointerup') {
@@ -1289,7 +1345,19 @@ export class VillageScene {
     })
   }
   /** au niveau bas : moitié moins d'arbres dans la forêt lointaine */
-  private foret: { ims: THREE.InstancedMesh[]; n: number } | null = null
+  private foret: { ims: THREE.InstancedMesh[]; n: number; base: Float32Array[] } | null = null
+  /** Pas d'arbre de la forêt sur le terrain d'un bâtiment (prés, champs, cours) : on les cache, et on remet les autres. */
+  private degagerForet(pieds: { x: number; z: number; hx: number; hz: number }[]) {
+    const f = this.foret
+    if (!f) return
+    const vide = new THREE.Matrix4().makeScale(0, 0, 0).elements
+    for (let i = 0; i < f.n; i++) {
+      const x = f.base[0][i * 16 + 12], z = f.base[0][i * 16 + 14]
+      const cache = pieds.some(p => Math.abs(x - p.x) < p.hx + 2.5 && Math.abs(z - p.z) < p.hz + 2.5)
+      f.ims.forEach((im, k) => im.instanceMatrix.array.set(cache ? vide : f.base[k].subarray(i * 16, i * 16 + 16), i * 16))
+    }
+    for (const im of f.ims) { im.instanceMatrix.needsUpdate = true; im.computeBoundingSphere() }
+  }
   private alleger() {
     if (this.foret) for (const im of this.foret.ims) im.count = this.niveau === 0 ? Math.floor(this.foret.n * 0.5) : this.foret.n
   }
@@ -1377,7 +1445,7 @@ export class VillageScene {
       this.fairetomberNeige(dt, t)
     }
     if (this.anneau.visible) {
-      const s = 1 + Math.sin(t * 3) * 0.05
+      const s = (1 + Math.sin(t * 3) * 0.05) * this.tailleAnneau
       this.anneau.scale.set(s, s, s)
     }
     this.tOmbre += dt
