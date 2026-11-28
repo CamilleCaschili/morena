@@ -823,7 +823,7 @@ export class VillageScene {
       let tr: [number, number][] = [[P.a * S + 1.5, P.b * S - 1.5]]
       for (const [t0, t1] of [[porte - 3, porte + 3] as [number, number], ...passagesRiviere(P.z * S).map(([u, v]) => [u - 1.5, v + 1.5] as [number, number])])
         tr = tr.flatMap(([x0, x1]): [number, number][] => t1 <= x0 || t0 >= x1 ? [[x0, x1]] : [[x0, t0], [t1, x1]].filter(([u, v]) => v - u > 6) as [number, number][])
-      for (const [x0, x1] of tr) rondes.push({ z, x0, x1 })
+      for (const [x0, x1] of tr) rondes.push({ z, x0, x1, dedans })
     }
     // (les habitants sont placés à la fin, par setSaison : personne aux champs l'hiver)
     this.lieux = { noeuds, voisins, travaux, pleins: this.pleins, rondes, postes }
@@ -1628,7 +1628,7 @@ export class VillageScene {
     }
 
     this.suivreAutres(dt)
-    this.habitants.update(reduit ? 0 : dt, this.nuit)
+    this.habitants.update(reduit ? 0 : dt, this.nuit, this.mode === 'balade' ? this.pos : null)
     if (!reduit) {
       for (const r of this.rotatifs) r.rotation.z += dt * 0.7
       this.fumees(dt)
