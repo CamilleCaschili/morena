@@ -1,7 +1,7 @@
 import { reactive } from 'vue'
 import type { Session, RealtimeChannel } from '@supabase/supabase-js'
 import { supabase, configOk } from '../lib/supabase'
-import type { Etat, Regles, Village, LogEntry } from './regles'
+import { completerRegles, type Etat, type Regles, type Village, type LogEntry } from './regles'
 import { VILLAGE_DEMO } from '../data/demo'
 
 /** Sans configuration Supabase, le site tourne en démo locale (rien n'est enregistré). */
@@ -30,6 +30,8 @@ export const pseudo = (uid: string | null) => (uid ? store.membres[uid]?.pseudo 
 
 let canal: RealtimeChannel | null = null
 const clone = <T>(o: T): T => JSON.parse(JSON.stringify(o))
+/** village lu dans la base, avec les règles des bâtiments ajoutés au tableur depuis son enregistrement */
+const lire = (v: unknown): Village | null => v ? { ...(v as Village), regles: completerRegles((v as Village).regles) } : null
 
 export async function demarrer() {
   if (demo) {
@@ -62,7 +64,7 @@ export async function charger() {
   if (v.error || j.error || m.error) {
     store.erreur = (v.error || j.error || m.error)!.message
   }
-  store.village = (v.data as Village) ?? null
+  store.village = lire(v.data)
   store.journal = (j.data as Ligne[]) ?? []
   store.membres = Object.fromEntries(((m.data as Membre[]) ?? []).map(x => [x.user_id, x]))
   store.chargement = false
@@ -77,7 +79,7 @@ async function rafraichir() {
     supabase.from('village').select('*').eq('id', 1).maybeSingle(),
     supabase.from('journal').select('*').order('created_at', { ascending: false }).limit(300),
   ])
-  const n = v.data as Village | null
+  const n = lire(v.data)
   if (n && (!store.village || n.version > store.village.version)) store.village = n
   if (j.data) store.journal = j.data as Ligne[]
 }
@@ -88,7 +90,7 @@ function abonner() {
   // canal privé : l'accès public au temps réel est coupé, seuls les membres peuvent l'écouter (schema.sql)
   canal = supabase.channel('morena', { config: { private: true } })
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'village' }, p => {
-      const n = p.new as Village
+      const n = lire(p.new)!
       if (!store.village || n.version >= store.village.version) store.village = n
     })
     .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'journal' }, p => {
@@ -140,7 +142,7 @@ export async function modifier(mut: (e: Etat, r: Regles) => LogEntry[] | false):
       const { data, error } = await supabase.from('village').update(patch).eq('id', 1).eq('version', cur.version).select().maybeSingle()
       if (error) { store.erreur = traduire(error.message); return false }
       if (data) {
-        store.village = data as Village
+        store.village = lire(data)
         if (logs.length) {
           const { data: lignes } = await supabase.from('journal')
             .insert(logs.map(l => ({ jour: e.jour, type: l.type, texte: l.texte, user_id: store.session!.user.id })))
@@ -151,7 +153,7 @@ export async function modifier(mut: (e: Etat, r: Regles) => LogEntry[] | false):
       }
       // Conflit : quelqu'un d'autre a modifié le village, on relit et on recommence.
       const { data: frais } = await supabase.from('village').select('*').eq('id', 1).single()
-      if (frais) store.village = frais as Village
+      if (frais) store.village = lire(frais)
     }
     store.erreur = 'Le village a été modifié par quelqu’un d’autre au même moment. Vérifie et réessaie.'
     return false

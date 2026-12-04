@@ -165,7 +165,14 @@ h1 { font-family: var(--f-display); font-weight: 400; font-size: 2rem; line-heig
 main { padding-top: 18px }
 @media (max-width: 560px) {
   h1 { font-size: 1.6rem }
-  .stock { min-width: calc(33% - 4px); flex: 1 }
   .ligne-titre .btn.primary { order: 5; width: 100% }
+}
+/* téléphone (debout ou couché) : les stocks tiennent sur une ligne qu'on fait glisser, et seuls les onglets restent en haut */
+@media (max-width: 760px), (max-height: 560px) {
+  header.top { display: contents }
+  .ligne-titre { padding-top: 14px }
+  .stocks { flex-wrap: nowrap; overflow-x: auto; margin-inline: -16px; padding-inline: 16px; scrollbar-width: none }
+  .stock { flex: none }
+  .onglets { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; background: var(--bg); border-bottom: 1px solid var(--line); margin-inline: -16px; padding-inline: 16px }
 }
 </style>

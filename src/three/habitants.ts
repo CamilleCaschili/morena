@@ -8,19 +8,27 @@
  * limitée (sur place, à petits pas, s'il le faut). La tête devance le corps vers où il va, et se tourne vers le
  * promeneur qui passe tout près ; le corps penche un peu dans les virages.
  * Le soir, quand les lampadaires s'allument, passants et paysans rentrent chez eux ; les gardes restent,
- * une torche à la main. Unités : mètres, coordonnées de la scène.
+ * une torche à la main. Au monastère, moines et nonnes marchent les mains jointes, cultivent leurs terres et regagnent
+ * leur dortoir à la nuit ; des pèlerins vont et viennent sur la route de l'église, un ermite vit sur sa terrasse.
+ * Unités : mètres, coordonnées de la scène.
  */
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 
 export interface Rect { x0: number; x1: number; z0: number; z1: number }
-/** Ce qu'il faut savoir du village pour le peupler. */
-export interface Peuplement {
-  /** rues : coins du quadrillage (position) et voisins joignables par une rue praticable (ponts compris) */
+/** Où l'on marche : des points (position), et pour chacun les voisins joignables. */
+export interface Reseau {
   noeuds: Map<string, [number, number]>
   voisins: Map<string, string[]>
+}
+/** Ce qu'il faut savoir du village pour le peupler (noeuds, voisins : les rues, ponts compris). */
+export interface Peuplement extends Reseau {
+  /** autres marcheurs, sur leur propre réseau ; logis : points où ils rentrent le soir (sinon au prochain coin) */
+  marcheurs?: { tenue: Tenue; n: number; reseau: Reseau; logis?: string[] }[]
+  /** hauteur du sol sous les pieds (tablier des ponts) */
+  marche?: (x: number, z: number) => number
   /** terrains où l'on travaille dehors : zone praticable, nombre de travailleurs, hauteur du sol si en pente */
-  travaux: { r: Rect; n: number; relief?: (x: number, z: number) => number }[]
+  travaux: { r: Rect; n: number; relief?: (x: number, z: number) => number; tenues?: (Tenue | undefined)[] }[]
   /** murs des bâtiments : les paysans n'y vont pas */
   pleins: Rect[]
   /** rondes le long des palissades (segment en x, à z fixe ; dedans : côté du village, +1 vers +z) et postes devant les portes */
@@ -30,6 +38,7 @@ export interface Peuplement {
   gardes: number
 }
 
+export type Tenue = 'moine' | 'nonne' | 'pelerin' | 'ermite'
 type Role = 'passant' | 'paysan' | 'garde'
 /** un bout de trajet : courbe de Bézier quadratique (départ, contrôle, arrivée) et sa longueur */
 interface Morceau { ax: number; az: number; bx: number; bz: number; cx: number; cz: number; l: number }
@@ -55,6 +64,10 @@ interface Agent {
   porte: [number, number][]
   /** numéro parmi les gardes (lueur des torches), −1 sinon */
   g: number
+  /** habit du monastère ; mains jointes en marchant ; bâton à la main droite */
+  tenue?: Tenue; joint?: boolean; baton?: boolean
+  /** où il marche ; chemin du logis : de chaque point, le suivant */
+  reseau?: Reseau; logis?: Map<string, string>
   // passant : d'un coin de rue à l'autre, sur sa droite ; trajet jusqu'au prochain coin, et pauses
   de?: string; vers?: string; suite?: string; voie?: number; ms?: Morceau[]; k?: number; s?: number; pause?: number
   // paysan : allées et venues sur son terrain, pauses de travail
@@ -181,6 +194,33 @@ const GEO = {
     f(new THREE.CylinderGeometry(0.2, 0.215, 0.022, 10), 0, CT + 0.07, -0.005),
     f(dome(0.142, 10), 0, CT + 0.065, -0.005, { s: [1, 0.95, 1] }),
     f(new THREE.TorusGeometry(0.142, 0.011, 3, 8, Math.PI), 0, CT + 0.065, -0.005, { ry: Math.PI / 2, s: [1, 0.95, 1] })),
+  // gens du monastère : tonsure, capuchon rabattu et corde des moines ; voile, bandeau et col des nonnes
+  tonsure: assembler(...sourcils(), nuque(),
+    f(new THREE.CylinderGeometry(RT * 0.88, RT * 1.08, 0.055, 8, 1, true), 0, CT + 0.08, 0, { s: [KX, 1, KZ] })),
+  capuche: assembler(
+    f(new THREE.TorusGeometry(0.115, 0.048, 5, 10), 0, 0.545, -0.012, { rx: Math.PI / 2 - 0.22, s: [1.2, 1.05, 1] }),
+    f(new THREE.ConeGeometry(0.115, 0.26, 6), 0, 0.44, -0.15, { rx: Math.PI - 0.22, s: [1, 1, 0.7] })),
+  corde: assembler(
+    f(huit(0.192, 0.192, 0.034), 0, 0.06, 0, { s: [1, 1, 0.72] }),
+    f(new THREE.BoxGeometry(0.024, 0.36, 0.024), 0.07, -0.13, 0.205, { rx: -0.13 }),
+    f(new THREE.BoxGeometry(0.036, 0.04, 0.036), 0.07, -0.3, 0.228)),
+  voile: assembler(
+    f(dome(0.156), 0, CT + 0.03, -0.01, { rx: -0.34 }),
+    f(new THREE.CylinderGeometry(0.13, 0.19, 0.36, 8), 0, CT - 0.16, -0.085, { s: [1.05, 1, 0.5] }),
+    ...[-1, 1].map(sx => f(new THREE.BoxGeometry(0.03, 0.2, 0.12), sx * 0.125, CT - 0.05, -0.02, { rz: sx * 0.08 }))),
+  bandeau: assembler(...sourcils(),
+    f(new THREE.TorusGeometry(0.117, 0.017, 4, 12), 0, CT - 0.012, 0.028, { s: [0.98, 1.08, 1] }),
+    f(huit(0.085, 0.115, 0.1), 0, -0.005, 0.004)),
+  col: f(huit(0.12, 0.226, 0.13), 0, 0.5, 0, { s: [1, 1, 0.76] }),
+  // pèlerins : cape et bourdon (bâton à pommeau, avec sa gourde) ; longue barbe de l'ermite
+  cape: f(huit(0.16, 0.3, 0.48), 0, 0.33, -0.012, { s: [1.12, 1, 0.8] }),
+  bourdon: assembler(
+    f(new THREE.CylinderGeometry(0.02, 0.024, 1.72, 5), 0, 0.86, 0, { c: teinte(0x7a5636) }),
+    f(new THREE.IcosahedronGeometry(0.042, 0), 0, 1.73, 0, { c: teinte(0x7a5636) }),
+    f(new THREE.IcosahedronGeometry(0.062, 0), 0.05, 1.4, 0.02, { c: teinte(0xc88a3a), s: [1, 1.2, 1] })),
+  barbeLongue: assembler(
+    f(new THREE.BoxGeometry(0.17, 0.12, 0.075), 0, CT - 0.12, 0.085),
+    f(new THREE.ConeGeometry(0.085, 0.26, 5), 0, CT - 0.28, 0.1, { rx: Math.PI - 0.12, s: [1, 1, 0.6] }), bacchantes()),
   // armes et torche des gardes (couleurs dessinées sur la forme)
   lance: assembler(
     f(new THREE.CylinderGeometry(0.022, 0.022, 2.05, 5), 0, 1.02, 0, { c: teinte(0x6b4a2e) }),
@@ -222,6 +262,10 @@ const PARTIES: Partie[] = [
   { nom: 'yeux', geo: GEO.yeux, mat: matCorps, os: 'yeux' },
   ...(['courts', 'longs', 'tresse', 'chauve', 'barbe', 'moustache', 'paille', 'bonnet', 'fichu'] as const)
     .map((nom): Partie => ({ nom, geo: GEO[nom], mat: matCorps, os: 'tete' })),
+  ...(['tonsure', 'voile', 'bandeau', 'barbeLongue'] as const).map((nom): Partie => ({ nom, geo: GEO[nom], mat: matCorps, os: 'tete' })),
+  ...(['capuche', 'col', 'cape'] as const).map((nom): Partie => ({ nom, geo: GEO[nom], mat: matCorps, os: 'buste' })),
+  { nom: 'corde', geo: GEO.corde, mat: matCorps, os: 'hanche' },
+  { nom: 'bourdon', geo: GEO.bourdon, mat: matCorps, os: 'lance' },
   { nom: 'casque', geo: GEO.casque, mat: matFer, os: 'tete' },
   { nom: 'lance', geo: GEO.lance, mat: matCorps, os: 'lance' },
   { nom: 'baton', geo: GEO.baton, mat: matCorps, os: 'torche', nuit: true },
@@ -253,6 +297,14 @@ function morceau(ax: number, az: number, bx: number, bz: number, cx: number, cz:
 }
 const droit = (ax: number, az: number, cx: number, cz: number) => morceau(ax, az, (ax + cx) / 2, (az + cz) / 2, cx, cz)
 
+/** de chaque point du réseau, le voisin par lequel on rejoint au plus court l'un des points visés (eux-mêmes n'y sont pas) */
+function retours(r: Reseau, vers: string[]) {
+  const m = new Map<string, string>(), file = [...vers], vu = new Set(vers)
+  for (let k = file.shift(); k !== undefined; k = file.shift())
+    for (const v of r.voisins.get(k) ?? []) if (!vu.has(v)) { vu.add(v); m.set(v, k); file.push(v) }
+  return m
+}
+
 export class Habitants {
   groupe = new THREE.Group()
   private agents: Agent[] = []
@@ -275,32 +327,38 @@ export class Habitants {
       coup: hasard(k + 0.5) * 3, coupVise: 0, seuil: 1, dehors: true, rentre: false, cache: false,
       femme: false, enfant: false, vieux: false, taille: 1, carrure: 1, grosseTete: 1, clin: 3, porte: [], g: -1,
     })
-    // passants : répartis sur les rues, chacun sur sa droite
-    const cles = [...p.voisins.keys()].filter(k => (p.voisins.get(k)?.length ?? 0) > 0)
-    if (cles.length > 1) for (let i = 0; i < p.passants; i++) {
-      const a = nouveau('passant', i)
-      a.de = cles[Math.floor(hasard(i + 11) * cles.length)]
-      const vs = p.voisins.get(a.de)!
-      a.vers = vs[Math.floor(hasard(i + 23) * vs.length)]
-      a.suite = this.suivant(a.de, a.vers)
-      a.voie = 0.32 + hasard(i + 37) * 0.26
-      a.vit = 1.0 + hasard(i + 41) * 0.5
-      a.seuil = 0.12 + hasard(i + 43) * 0.45
-      a.pause = 0
-      const A = p.noeuds.get(a.de), B = p.noeuds.get(a.vers)
-      if (!A || !B) continue
-      const L = Math.hypot(B[0] - A[0], B[1] - A[1]) || 1, ux = (B[0] - A[0]) / L, uz = (B[1] - A[1]) / L, t = 0.1 + hasard(i + 31) * 0.5
-      a.x = A[0] + (B[0] - A[0]) * t - uz * a.voie; a.z = A[1] + (B[1] - A[1]) * t + ux * a.voie
-      a.yaw = Math.atan2(ux, uz)
-      this.trajet(a, a.x, a.z)
-      this.habiller(a, i)
-      a.v = a.vit
-      ag.push(a)
+    // passants : répartis sur les rues, chacun sur sa droite ; puis les gens du monastère, sur leurs allées
+    let i = 0
+    for (const m of [{ tenue: undefined, n: p.passants, reseau: p as Reseau, logis: undefined }, ...(p.marcheurs ?? [])]) {
+      const res = m.reseau, cles = [...res.voisins.keys()].filter(k => (res.voisins.get(k)?.length ?? 0) > 0), logis = m.logis?.length ? retours(res, m.logis) : undefined
+      if (cles.length > 1) for (let j = 0; j < m.n; j++, i++) {
+        const a = nouveau('passant', i)
+        a.reseau = res; a.tenue = m.tenue; a.logis = logis
+        a.de = cles[Math.floor(hasard(i + 11) * cles.length)]
+        const vs = res.voisins.get(a.de)!
+        a.vers = vs[Math.floor(hasard(i + 23) * vs.length)]
+        a.suite = this.suivant(a)
+        a.voie = 0.32 + hasard(i + 37) * 0.26
+        a.vit = (m.tenue === 'moine' || m.tenue === 'nonne' ? 0.7 : 1.0) + hasard(i + 41) * (m.tenue ? 0.25 : 0.5)
+        a.seuil = 0.12 + hasard(i + 43) * 0.45
+        a.pause = 0
+        const A = res.noeuds.get(a.de), B = res.noeuds.get(a.vers)
+        if (!A || !B) continue
+        const L = Math.hypot(B[0] - A[0], B[1] - A[1]) || 1, ux = (B[0] - A[0]) / L, uz = (B[1] - A[1]) / L, t = 0.1 + hasard(i + 31) * 0.5
+        a.x = A[0] + (B[0] - A[0]) * t - uz * a.voie; a.z = A[1] + (B[1] - A[1]) * t + ux * a.voie
+        a.y = p.marche?.(a.x, a.z) ?? 0
+        a.yaw = Math.atan2(ux, uz)
+        this.trajet(a, a.x, a.z)
+        this.habiller(a, i)
+        a.v = a.vit
+        ag.push(a)
+      }
     }
     // paysans : sur chaque terrain de production
     let k = 100
     for (const z of p.travaux) for (let i = 0; i < z.n; i++, k++) {
       const a = nouveau('paysan', k)
+      a.tenue = z.tenues?.[i]
       a.zone = z; a.vit = 0.6 + hasard(k + 5) * 0.3; a.seuil = 0.05 + hasard(k + 7) * 0.25
       const [x, zz] = this.cibleLibre(z, k) ?? [(z.r.x0 + z.r.x1) / 2, (z.r.z0 + z.r.z1) / 2]
       a.x = x; a.z = zz; a.cx = x; a.cz = zz; a.travail = hasard(k + 9) * 4; a.yaw = hasard(k + 13) * Math.PI * 2
@@ -329,9 +387,11 @@ export class Habitants {
     this.agents = ag
 
     const n = Math.max(1, ag.length)
-    this.ims = PARTIES.map(P => {
+    const portees = new Set(ag.flatMap(a => a.porte.map(([j]) => j)))
+    this.ims = PARTIES.map((P, j) => {
       const x = new THREE.InstancedMesh(P.geo, P.mat, Array.isArray(P.os) ? 2 * n : n)
       x.frustumCulled = false; x.castShadow = false; x.receiveShadow = true
+      x.visible = portees.has(j)
       for (let j = 0; j < x.count; j++) x.setMatrixAt(j, ZERO)
       this.groupe.add(x)
       return x
@@ -353,8 +413,34 @@ export class Habitants {
     this.update(0, this.nuit)
   }
 
+  /** Moine (bure brune, capuchon, tonsure), nonne (robe et voile noirs, col blanc), pèlerin (cape, chapeau, bourdon) ou ermite. */
+  private vetir(a: Agent, k: number) {
+    const h = (j: number) => hasard(k * 3.71 + j * 17.3), pris = <T>(l: T[], j: number) => l[Math.floor(h(j) * l.length) % l.length]
+    const nonne = a.tenue === 'nonne', ermite = a.tenue === 'ermite', pelerin = a.tenue === 'pelerin'
+    a.femme = nonne || (pelerin && h(2) < 0.35)
+    a.vieux = ermite || h(3) < 0.2
+    a.taille = (a.femme ? 0.92 : 0.96) + h(4) * 0.09; a.carrure = a.femme ? 0.9 : 0.96 + h(5) * 0.14; a.clin = 2.6 + h(6) * 3.4
+    if (a.vieux) a.vit *= 0.8
+    a.joint = a.role === 'passant' && !pelerin
+    a.baton = pelerin || ermite
+    const peau = pris(PEAUX, 7), cheveux = a.vieux ? pris(GRIS, 8) : pris(CHEVEUX, 8)
+    const habit = nonne ? 0x23222a : ermite ? 0x9a8a70 : pelerin ? pris([0x8a7a5a, 0x6f7560, 0x7a6a58, 0x8a6a4a], 9) : pris([0x6b4a30, 0x62442c, 0x74523a], 9)
+    const t: [string, number][] = [['jambes', 0x4a3a2a], ['bras', habit], ['mains', peau], ['buste', habit], ['tete', peau], ['yeux', -1], ['basLong', habit]]
+    if (nonne) t.push(['voile', 0x1d1c24], ['bandeau', 0xf4f0e6], ['col', 0xf4f0e6])
+    else if (pelerin) {
+      t.push([a.femme ? 'tresse' : 'courts', cheveux], ['cape', pris([0x5a4632, 0x4f5548, 0x6a4a3a, 0x54505a], 12)], ['paille', pris([0x4a3826, 0x5a4a38, 0x3f3a34], 15)], ['bourdon', -1])
+      if (!a.femme && h(16) < 0.6) t.push(['barbe', cheveux])
+    } else {
+      t.push([ermite ? 'chauve' : 'tonsure', cheveux], ['capuche', new THREE.Color(habit).multiplyScalar(0.8).getHex()], ['corde', 0xe6dcc4])
+      if (ermite) t.push(['barbeLongue', cheveux], ['bourdon', -1])
+      else if (h(16) < 0.3) t.push(['barbe', cheveux])
+    }
+    a.porte = t.map(([nom, coul]) => [IDX[nom], coul])
+  }
+
   /** Silhouette et tenue : homme, femme ou enfant, âge, coiffure, barbe, chapeau, couleurs. */
   private habiller(a: Agent, k: number) {
+    if (a.tenue) return this.vetir(a, k)
     const h = (j: number) => hasard(k * 3.71 + j * 17.3)
     const pris = <T>(l: T[], j: number) => l[Math.floor(h(j) * l.length) % l.length]
     const garde = a.role === 'garde'
@@ -438,17 +524,19 @@ export class Habitants {
     const tors = -0.1 * s
     OS.haut.multiplyMatrices(OS.hanche, R.makeRotationX(a.penche)).multiply(R.makeRotationY(tors))
     OS.buste.copy(OS.haut).scale(V.set(a.carrure, 1, a.carrure))
-    const garde = a.role === 'garde', ep = 0.245 * a.carrure
-    const angG = garde && torches ? -1.35 : -s * 0.8 + a.bras, angD = garde ? -0.32 : s * 0.8 + a.bras
-    OS.brasG.multiplyMatrices(OS.haut, T.makeTranslation(ep, 0.52, 0)).multiply(R.makeRotationZ(0.06)).multiply(R.makeRotationX(angG))
-    OS.brasD.multiplyMatrices(OS.haut, T.makeTranslation(-ep, 0.52, 0)).multiply(R.makeRotationZ(-0.06)).multiply(R.makeRotationX(angD))
+    const garde = a.role === 'garde', ep = 0.245 * a.carrure - (a.joint ? 0.04 : 0)
+    const angG = garde && torches ? -1.35 : a.joint ? -0.88 : -s * 0.8 + a.bras, angD = garde || a.baton ? -0.32 : a.joint ? -0.88 : s * 0.8 + a.bras
+    // (mains jointes devant soi : les bras reviennent vers l'intérieur)
+    const ecart = a.joint ? -0.62 : 0.06
+    OS.brasG.multiplyMatrices(OS.haut, T.makeTranslation(ep, 0.52, 0)).multiply(R.makeRotationZ(ecart)).multiply(R.makeRotationX(angG))
+    OS.brasD.multiplyMatrices(OS.haut, T.makeTranslation(-ep, 0.52, 0)).multiply(R.makeRotationZ(-ecart)).multiply(R.makeRotationX(angD))
     // la tête garde son cap malgré le balancement des épaules
     OS.tete.multiplyMatrices(OS.haut, T.makeTranslation(0, 0.585, 0)).multiply(R.makeRotationY(a.regard - tors)).multiply(R.makeRotationX(a.hoche))
     if (a.grosseTete !== 1) OS.tete.scale(V.setScalar(a.grosseTete))
     const ouverts = (this.t + a.clin * 7.3) % a.clin < 0.14 ? 0.1 : 1
     OS.yeux.multiplyMatrices(OS.tete, T.makeTranslation(0, CT + 0.012, 0)).scale(V.set(1, ouverts, 1))
-    if (garde) {
-      // la lance à droite ; la nuit, la torche levée dans la main gauche
+    if (garde || a.baton) {
+      // la lance (ou le bâton) à droite ; la nuit, la torche levée dans la main gauche
       OS.lance.multiplyMatrices(OS.hanche, T.makeTranslation(-0.29, -0.6, 0.17))
       if (torches) OS.torche.multiplyMatrices(OS.brasG, T.makeTranslation(0, -0.5, 0)).multiply(R.makeRotationX(-angG)).multiply(T.makeTranslation(0, -0.15, 0.03))
     }
@@ -507,8 +595,9 @@ export class Habitants {
 
   /** Passant : il suit son trajet (lignes droites, coins arrondis) à sa vitesse, ralentit dans les virages serrés. */
   private marcher(a: Agent, dt: number, nuit: number) {
-    // le soir venu il rentre (il disparaît au prochain coin de rue) ; il ressort au matin
+    // le soir venu il rentre (il disparaît au prochain coin de rue, ou à la porte de son logis) ; il ressort au matin
     if (a.dehors && nuit > a.seuil) a.rentre = true
+    else if (a.logis && nuit < a.seuil - 0.08) a.rentre = false
     if (!a.dehors) {
       if (nuit < a.seuil - 0.08) { a.dehors = true; a.rentre = false; a.v = 0 }
       else return
@@ -534,9 +623,9 @@ export class Habitants {
       if (a.k! >= a.ms.length) {
         // au coin : la rue suivante est déjà choisie, on prépare le trajet jusqu'au coin d'après
         const fin = a.ms[a.ms.length - 1]
-        a.de = a.vers; a.vers = a.suite; a.suite = this.suivant(a.de!, a.vers!)
+        a.de = a.vers; a.vers = a.suite; a.suite = this.suivant(a)
         this.trajet(a, fin.cx, fin.cz)
-        if (a.rentre || !a.ms.length) { a.dehors = false; return }
+        if ((a.rentre && !a.logis?.has(a.de!)) || !a.ms.length) { a.dehors = false; return }
         // parfois il s'arrête un moment et regarde autour de lui
         if (Math.random() < 0.1) a.pause = 1.2 + Math.random() * 2.8
       }
@@ -545,7 +634,7 @@ export class Habitants {
       a.s = Math.min(0.99, reste / vl)
     }
     bez(m, a.s!)
-    a.x = Q.x; a.z = Q.z; a.y = 0
+    a.x = Q.x; a.z = Q.z; a.y = this.p!.marche?.(Q.x, Q.z) ?? 0
     if (Q.dx * Q.dx + Q.dz * Q.dz > 1e-8) a.yaw += ang(Math.atan2(Q.dx, Q.dz) - a.yaw)
   }
 
@@ -567,9 +656,10 @@ export class Habitants {
     return tot
   }
 
-  /** prochaine rue au carrefour : plutôt tout droit (deux fois sur cinq), sinon au hasard ; demi-tour au bout d'une impasse */
-  private suivant(de: string, vers: string) {
-    const p = this.p!, vs = (p.voisins.get(vers) ?? []).filter(v => v !== de)
+  /** prochaine rue au carrefour : plutôt tout droit (deux fois sur cinq), sinon au hasard ; demi-tour au bout d'une impasse ; le soir, vers son logis */
+  private suivant(a: Agent) {
+    const p = a.reseau!, de = a.de!, vers = a.vers!, vs = (p.voisins.get(vers) ?? []).filter(v => v !== de)
+    if (a.rentre && a.logis?.has(vers)) return a.logis.get(vers)!
     if (!vs.length) return de
     const A = p.noeuds.get(de), B = p.noeuds.get(vers)
     if (A && B && Math.random() < 0.4) {
@@ -588,7 +678,7 @@ export class Habitants {
    * de « suite » : ligne droite sur sa voie, puis le coin arrondi (ou un demi-tour serré au bout d'une impasse).
    */
   private trajet(a: Agent, sx: number, sz: number) {
-    const p = this.p!, A = p.noeuds.get(a.de!), B = p.noeuds.get(a.vers!), C = p.noeuds.get(a.suite!)
+    const p = a.reseau!, A = p.noeuds.get(a.de!), B = p.noeuds.get(a.vers!), C = p.noeuds.get(a.suite!)
     a.ms = []; a.k = 0; a.s = 0
     if (!A || !B || !C) return
     const L1 = Math.hypot(B[0] - A[0], B[1] - A[1]) || 1, L2 = Math.hypot(C[0] - B[0], C[1] - B[1]) || 1
@@ -597,7 +687,7 @@ export class Habitants {
     if (a.suite === a.de) { u2x = -u1x; u2z = -u1z }
     // normales à droite du sens de marche ; d : écart à droite du milieu de la rue
     const d = a.voie!, n1x = -u1z, n1z = u1x, n2x = -u2z, n2z = u2x, cos = u1x * u2x + u1z * u2z
-    if (cos > 0.95) a.ms.push(droit(sx, sz, B[0] + n1x * d, B[1] + n1z * d))
+    if (cos > 0.9999) a.ms.push(droit(sx, sz, B[0] + n1x * d, B[1] + n1z * d))
     else if (cos < -0.7) {
       // demi-tour : un demi-cercle autour du bout de la rue, de sa voie à celle d'en face
       const px = B[0] + n1x * d, pz = B[1] + n1z * d, qx = B[0] - n1x * d, qz = B[1] - n1z * d

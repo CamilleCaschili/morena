@@ -38,23 +38,24 @@ export function mat(color: number, opts: { double?: boolean; rough?: number } = 
 export const NEIGE = 0xeef3f7
 type Teinte = number | [number, number]
 const SAISONNIER = new Map<number, Partial<Record<Saison, Teinte>>>()
-const regle = (cs: number[], t: Partial<Record<Saison, Teinte>>) => { for (const c of cs) SAISONNIER.set(c, t) }
+/** les matériaux de ces couleurs changent avec les saisons (à déclarer avant de dessiner) */
+export const saisonnier = (cs: number[], t: Partial<Record<Saison, Teinte>>) => { for (const c of cs) SAISONNIER.set(c, t) }
 // toits (et leurs faîtages plus sombres) sous la neige
-regle([...Object.values(TOITS), ...Object.values(TOITS).map(c => new THREE.Color(c).multiplyScalar(0.72).getHex())], { hiver: [NEIGE, 0.82] })
+saisonnier([...Object.values(TOITS), ...Object.values(TOITS).map(c => new THREE.Color(c).multiplyScalar(0.72).getHex())], { hiver: [NEIGE, 0.82] })
 // arbres à feuilles : vert tendre, roux, puis branches nues givrées
-regle([0x4d7d45, 0x3f6e3a], { printemps: 0x6fa04f, automne: 0xc8742c, hiver: 0x8e8b84 })
-regle([0x5a8a4b, 0x4a6f43], { printemps: 0x80ad55, automne: 0xd99a2b, hiver: 0x9a958c })
+saisonnier([0x4d7d45, 0x3f6e3a], { printemps: 0x6fa04f, automne: 0xc8742c, hiver: 0x8e8b84 })
+saisonnier([0x5a8a4b, 0x4a6f43], { printemps: 0x80ad55, automne: 0xd99a2b, hiver: 0x9a958c })
 // fleurs de l'horticulteur : rien l'hiver
-regle([0xd7769a, 0xe8c25a, 0xb06ad0], { hiver: 0x9a958c })
+saisonnier([0xd7769a, 0xe8c25a, 0xb06ad0], { hiver: 0x9a958c })
 // conifères : seulement saupoudrés
-regle([0x2f5a40, 0x3c7151], { hiver: [NEIGE, 0.38] })
+saisonnier([0x2f5a40, 0x3c7151], { hiver: [NEIGE, 0.38] })
 // champs : pousses vertes, blé mûr, chaume, neige
-regle([0xd8bf55], { printemps: 0x8fbf55, automne: 0xa88f55, hiver: NEIGE })
-regle([0x9cb34a], { printemps: 0x6f9e45, automne: 0x8c7448, hiver: 0xe2e8ee })
-regle([0x7d5f37, 0x6f8f4d], { hiver: [NEIGE, 0.85], automne: 0x857a45 })
+saisonnier([0xd8bf55], { printemps: 0x8fbf55, automne: 0xa88f55, hiver: NEIGE })
+saisonnier([0x9cb34a], { printemps: 0x6f9e45, automne: 0x8c7448, hiver: 0xe2e8ee })
+saisonnier([0x7d5f37, 0x6f8f4d], { hiver: [NEIGE, 0.85], automne: 0x857a45 })
 // vignes : feuilles rousses, ceps nus
-regle([0x557a3c], { automne: 0xb5642a, hiver: 0x6b5440 })
-regle([0x5e2f55], { printemps: 0x557a3c, hiver: 0x6b5440 })
+saisonnier([0x557a3c], { automne: 0xb5642a, hiver: 0x6b5440 })
+saisonnier([0x5e2f55], { printemps: 0x557a3c, hiver: 0x6b5440 })
 
 let saison: Saison = 'ete'
 const tmp = new THREE.Color()
@@ -134,7 +135,8 @@ type Face = 'z' | 'x'
 export type MatMur = keyof typeof MURS
 
 /** partie pleine d'un bâtiment (au sol) : rectangle centré en (x, z), w le long de x, d le long de z */
-export interface Plein { x: number; z: number; w: number; d: number }
+/** partie pleine, vue de dessus ; h : sa hauteur (par défaut, un bâtiment si elle est large, sinon un objet bas) */
+export interface Plein { x: number; z: number; w: number; d: number; h?: number }
 
 export class Fab {
   g = new THREE.Group()
@@ -155,13 +157,13 @@ export class Fab {
     const q = Math.abs(Math.sin(rot)) > 0.5
     for (const r of c.solide) {
       const v = new THREE.Vector3(r.x, 0, r.z).applyMatrix4(c.g.matrix)
-      this.solide.push({ x: v.x, z: v.z, w: (q ? r.d : r.w) * echelle, d: (q ? r.w : r.d) * echelle })
+      this.solide.push({ x: v.x, z: v.z, w: (q ? r.d : r.w) * echelle, d: (q ? r.w : r.d) * echelle, h: r.h && r.h * echelle })
     }
     this.add(c.g)
     return c.g
   }
   /** déclare une partie pleine */
-  plein(x: number, z: number, w: number, d: number) { this.solide.push({ x, z, w, d }) }
+  plein(x: number, z: number, w: number, d: number, h?: number) { this.solide.push({ x, z, w, d, h }) }
   /** objet animé (rotation autour de son z local), exclu de la fusion */
   anime(o: THREE.Object3D) { o.userData.anime = true; ombre(o); this.add(o); this.spin.push(o); return o }
   /** toit à quatre pans (croupes), faîtage le long de x */

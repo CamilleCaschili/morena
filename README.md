@@ -64,10 +64,11 @@ npm run dev             # http://localhost:5173
 
 | Fichier | Rôle |
 | --- | --- |
-| `src/data/catalogue.ts` | Les 86 bâtiments : coûts, prérequis, emplacement, forme 3D |
+| `src/data/catalogue.ts` | Les 109 bâtiments : coûts, prérequis, emplacement, forme 3D |
 | `src/logic/regles.ts` | Calculs purs : coûts après effets, prévisions, attente, passage du jour |
 | `src/logic/store.ts` | État partagé, synchro temps réel, écritures sûres (version du village) |
 | `src/three/batiments.ts` | Modèles low-poly générés en code, un par forme |
+| `src/three/monastere.ts`, `src/three/abbaye.ts` | Les bâtiments du monastère ; son enceinte, ses chemins, le pont et l'ermitage |
 | `src/three/scene.ts` | Terrain, montagnes, forêt, caméra maquette/balade, jour/nuit, fumées |
 | `src/components/` | Écrans : connexion, village, construire, journal, règles, passage du jour |
 | `supabase/schema.sql` | Tables, sécurité, temps réel, données initiales |

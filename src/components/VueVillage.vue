@@ -2,10 +2,11 @@
 import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { store, demo, moi, modifier } from '../logic/store'
 import { rejoindreBalade, type Balade } from '../logic/balade'
-import { normOrdre, prevision, decrireProduction, effetsDe, decrireEffet, cnt, actif, chantiers, toutesRegles, nomRegle, quantiteTxt, nbTxt, jauges, texteRepousses, planDe, figer } from '../logic/regles'
-import { placesLibres, cleInstance, memePlace, horsPlan, type Option, type Place, type Reperee } from '../logic/plan'
+import { normOrdre, prevision, decrireProduction, effetsDe, decrireEffet, cnt, actif, chantiers, toutesRegles, nomRegle, quantiteTxt, nbTxt, jauges, texteRepousses, planDe, figer, nbReligieux } from '../logic/regles'
+import { placesLibres, cleInstance, memePlace, horsPlan, monastique, type Option, type Place, type Reperee } from '../logic/plan'
 import { saisonDe, dateMin, dateDe, nomMois, anDe, SAISONS, ORDRE_SAISONS, type Saison } from '../logic/calendrier'
 import { BI, CATS, RES, JAUGES, type CatKey, type JaugeKey } from '../data/catalogue'
+import { DORTOIRS, PAR_DORTOIR, type Religieux } from '../data/economie'
 import type { VillageScene, Mode, Selection, Graphismes } from '../three/scene'
 import Joystick from './Joystick.vue'
 
@@ -107,13 +108,21 @@ function fermerHistoire() { pauseHistoire(); histoire.value = null }
 
 /* ── Habitants : autant de passants que la population le permet, des gardes selon l'armée ── */
 const soldats = computed(() => Object.values(v.value.etat.armee ?? {}).reduce((t: number, n) => t + (n ?? 0), 0))
-const habitantsVus = computed((): [number | null, number] => {
+const habitantsVus = computed((): [number | null, number, number, number] => {
   const pop = v.value.etat.villageois
-  // en revoyant l'histoire, le village se peuple à mesure qu'il grandit
+  // en revoyant l'histoire, le village se peuple à mesure qu'il grandit, et les dortoirs du monastère aussi
   const k = histoire.value == null ? 1 : histoire.value / Math.max(1, ordre.value.length)
-  return [pop == null ? null : Math.round(pop * k), Math.round(soldats.value * k)]
+  const religieux = (r: Religieux) => Math.min(nbReligieux(v.value.etat, r), PAR_DORTOIR * ordreVu.value.filter(id => id === DORTOIRS[r]).length)
+  return [pop == null ? null : Math.round(pop * k), Math.round(soldats.value * k), religieux('moines'), religieux('nonnes')]
 })
-watch(habitantsVus, ([p, s]) => scene?.setHabitants(p, s))
+watch(habitantsVus, (h, avant) => { if (h.some((x, i) => x !== avant[i])) scene?.setHabitants(...h) })
+/** le monastère est à l'écart du village : un bouton y mène (et en revient) */
+const monastere = computed(() => [...ordreVu.value, ...enChantier.value].some(monastique))
+const vue = ref<'ensemble' | 'monastere'>('ensemble')
+function changerVue() {
+  vue.value = vue.value === 'monastere' ? 'ensemble' : 'monastere'
+  scene?.cadrer(vue.value, true)
+}
 
 /* ── Photo du village, à garder ou à partager ── */
 const photo = ref<{ url: string; nom: string; fichier: File } | null>(null)
@@ -123,7 +132,8 @@ async function photographier() {
   photoEnCours.value = true
   try {
     const j = v.value.etat.jour, pop = v.value.etat.villageois
-    const legende = [dateDe(j), SAISONS[saison.value], `${ordreVu.value.length} bâtiments`, pop ? `${pop} villageois` : ''].filter(Boolean).join(' · ')
+    const religieux = habitantsVus.value[2] + habitantsVus.value[3]
+    const legende = [dateDe(j), SAISONS[saison.value], `${ordreVu.value.length} bâtiments`, pop ? `${pop} villageois` : '', religieux ? `${religieux} moines et nonnes` : ''].filter(Boolean).join(' · ')
     const blob = await scene.photo('Morena', legende)
     if (!blob) return
     const nom = `morena-${nomMois(j)}-an-${anDe(j)}.png`
@@ -255,6 +265,7 @@ watch(() => props.actif, a => {
 function basculer(m: Mode) {
   if (mode.value === 'balade' && m !== 'balade') balade?.partir()
   mode.value = m; scene?.setMode(m)
+  vue.value = 'ensemble'
 }
 function basculerVue() { troisieme.value = !troisieme.value; scene?.setVue(troisieme.value) }
 function basculerNuit() { nuit.value = !nuit.value; scene?.setNuit(nuit.value) }
@@ -344,6 +355,7 @@ function montrer(id: string) {
           <option value="basse">Graphismes : basse</option>
         </select>
         <button class="btn small" type="button" @click="basculerNuit">{{ nuit ? 'Voir de jour' : 'Voir de nuit' }}</button>
+        <button v-if="mode === 'maquette' && monastere" class="btn small" type="button" @click="changerVue">{{ vue === 'monastere' ? 'Vue d’ensemble' : 'Voir le monastère' }}</button>
         <button v-if="mode === 'maquette' && ordre.length > 1" class="btn small" type="button" :aria-pressed="histoire != null" @click="histoire == null ? ouvrirHistoire() : fermerHistoire()">Histoire du village</button>
         <button class="btn small" type="button" :disabled="photoEnCours || !!erreur3d" @click="photographier">{{ photoEnCours ? 'Photo…' : 'Photo' }}</button>
         <button class="btn small" type="button" :aria-pressed="pleinEcran" @click="basculerPleinEcran">{{ pleinEcran ? 'Quitter le plein écran' : 'Plein écran' }}</button>

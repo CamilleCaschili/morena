@@ -2,14 +2,16 @@ import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { BI } from '../data/catalogue'
-import { construireLigne, demiPorte, ECHELLE, ENCEINTE, matFenetre, matEau, rayon, appliquerSaison, teinteSaison, NEIGE } from './batiments'
+import { construireLigne, demiPorte, ECHELLE, ENCEINTE, matFenetre, matEau, rayon, appliquerSaison, teinteSaison, NEIGE, type Plein } from './batiments'
 import { construireBatiment, construireChantier } from './modeles'
+import { matsVitrail, matsBlonds } from './monastere'
+import { construireAbbaye, perche, Y_ERMITAGE, type Abbaye } from './abbaye'
 import type { Saison } from '../logic/calendrier'
-import { cleCase, casesDe, terrainDe, dansLaRoche, exterieur, type Case, type Plan, type Option } from '../logic/plan'
-import { PALISSADES, ROUTE_PLAINES, ROUTE_NORD, LARGEUR_RIVIERE, CHAMPS, MONTAGNES, ESPACEMENT, horsVallee, casePiedMont, montagneContre, distLigne, dansPolygone, type P } from '../logic/carte'
-import { ajouterLigne, fusionLignes, ruban, construirePont, croiserRiviere, passagesRiviere, distRiviereLisse, hauteurSol, versVallee, adoucir, COURS, S, TAILLE_SOL, CARREAUX_SOL } from './terrain'
+import { cleCase, casesDe, terrainDe, dansLaRoche, exterieur, monastique, type Case, type Plan, type Option } from '../logic/plan'
+import { ABBAYE, PALISSADES, ROUTE_PLAINES, ROUTE_NORD, LARGEUR_RIVIERE, CHAMPS, MONTAGNES, ESPACEMENT, dansAbbaye, horsVallee, casePiedMont, montagneContre, distLigne, dansPolygone, type P } from '../logic/carte'
+import { ajouterLigne, fusionLignes, relierIlots, ruban, construirePont, croiserRiviere, passagesRiviere, distRiviereLisse, hauteurSol, solMaillage, versVallee, adoucir, COURS, S, TAILLE_SOL, CARREAUX_SOL } from './terrain'
 import { construirePerso, animerPerso, libererPerso, couleurDe, TAILLE_PERSO, type Perso } from './perso'
-import { Habitants, type Peuplement, type Rect } from './habitants'
+import { Habitants, type Peuplement, type Rect, type Tenue } from './habitants'
 
 export type Mode = 'maquette' | 'balade'
 /** Position diffusée aux autres joueurs pendant la balade. */
@@ -37,71 +39,6 @@ function tasDeblais(ax: number, az: number, h: number) {
 /** pierre fraîchement taillée des gradins de carrière, plus claire que la roche */
 // (visible des deux côtés : l'entaille est une surface qui épouse la paroi)
 const matsTaille = [0xbab5aa, 0xa9a397, 0x8f897d].map(color => { const m = new THREE.MeshStandardMaterial({ color, roughness: 1, flatShading: true, side: THREE.DoubleSide }); m.userData.partage = true; return m })
-
-/**
- * Rues du cœur qui ne touchent pas le reste du réseau (une case isolée a son carré de rues à elle) :
- * on les relie par le plus court chemin le long des bords des cases, en évitant les virages et la rivière.
- * rues : arêtes du quadrillage (voir setVillage), modifié sur place ; interdites : arêtes qui traversent un bâtiment.
- */
-function relierIlots(rues: Set<string>, PN: { z: number; porte: number }, PS: { z: number; porte: number }, interdites: Set<string>) {
-  const cle = (a: number, b: number) => a + ',' + b
-  const voisins = (k: string): [string, string][] => {
-    const [a, b] = k.split(',').map(Number)
-    return [[cle(a + 1, b), `h${a},${b}`], [cle(a - 1, b), `h${a - 1},${b}`], [cle(a, b + 1), `v${a},${b}`], [cle(a, b - 1), `v${a},${b - 1}`]]
-  }
-  const noeuds = () => {
-    const n = new Set<string>()
-    for (const e of rues) { const [a, b] = e.slice(1).split(',').map(Number); n.add(cle(a, b)); n.add(e[0] === 'h' ? cle(a + 1, b) : cle(a, b + 1)) }
-    return n
-  }
-  // composantes connexes du réseau
-  const composantes = () => {
-    const tous = noeuds(), vu = new Map<string, number>()
-    let c = 0
-    for (const n of tous) {
-      if (vu.has(n)) continue
-      const pile = [n]; vu.set(n, c)
-      while (pile.length) { const m = pile.pop()!; for (const [v, e] of voisins(m)) if (rues.has(e) && !vu.has(v)) { vu.set(v, c); pile.push(v) } }
-      c++
-    }
-    return vu
-  }
-  // le réseau principal : celui de la grande rue, devant la porte nord
-  const principal = cle(Math.round(PN.porte + 0.5), 1)
-  // bornes : entre les palissades, sans dépasser de plus de quelques cases le village
-  const bMin = Math.round(PN.z + 0.5), bMax = Math.round(PS.z + 0.5)
-  for (let tour = 0; tour < 30; tour++) {
-    const comp = composantes(), cp = comp.get(principal)
-    const isole = [...comp.entries()].find(([, c]) => c !== cp)
-    if (!isole) return
-    const cible = isole[1]
-    // Dijkstra depuis tous les nœuds de l'îlot ; état : nœud et direction d'arrivée ; un virage coûte un peu
-    type Etat = { n: string; d: number; cout: number; prec: Etat | null; e: string | null }
-    const meilleur = new Map<string, number>(), file: Etat[] = []
-    for (const [n, c] of comp) if (c === cible) file.push({ n, d: -1, cout: 0, prec: null, e: null })
-    let fin: Etat | null = null
-    while (file.length) {
-      let i = 0
-      for (let k = 1; k < file.length; k++) if (file[k].cout < file[i].cout) i = k
-      const x = file.splice(i, 1)[0]
-      if (comp.get(x.n) === cp) { fin = x; break }
-      const k = x.n + '|' + x.d
-      if ((meilleur.get(k) ?? Infinity) <= x.cout && x.prec) continue
-      meilleur.set(k, x.cout)
-      voisins(x.n).forEach(([v, e], d) => {
-        const [a, b] = v.split(',').map(Number)
-        if (b < bMin || b > bMax || Math.abs(a) > 30 || interdites.has(e)) return
-        // arête déjà pavée : gratuite ; sinon une case, plus un virage, plus la rivière à franchir
-        const [ea, eb] = e.slice(1).split(',').map(Number)
-        const mx = (ea - 0.5 + (e[0] === 'h' ? 0.5 : 0)) * S, mz = (eb - 0.5 + (e[0] === 'v' ? 0.5 : 0)) * S
-        const cout = x.cout + (rues.has(e) ? 0.05 : 1 + (x.d >= 0 && x.d !== d ? 0.7 : 0) + (distRiviereLisse(mx, mz) < S * 0.3 ? 3 : 0))
-        if ((meilleur.get(v + '|' + d) ?? Infinity) > cout) file.push({ n: v, d, cout, prec: x, e })
-      })
-    }
-    if (!fin) return
-    for (let x: Etat | null = fin; x; x = x.prec) if (x.e) rues.add(x.e)
-  }
-}
 
 /* ── Montagnes du décor (logic/carte.ts) en 3D : base au plus bas du sol sous elles, sommet au-dessus ── */
 interface Cone { x: number; z: number; r: number; y: number; h: number; seg: number; rot: number; k: number }
@@ -313,8 +250,11 @@ export class VillageScene {
   /** habitants qui animent le village (passants, paysans, gardes), et ce qu'il faut pour les placer */
   private habitants = new Habitants()
   private nuit = 0
-  private population = { villageois: null as number | null, soldats: 0 }
-  private lieux: Omit<Peuplement, 'travaux' | 'passants' | 'gardes'> & { travaux: (Peuplement['travaux'][number] & { saisonnier: boolean })[] } | null = null
+  private population = { villageois: null as number | null, soldats: 0, moines: 0, nonnes: 0 }
+  private lieux: Omit<Peuplement, 'travaux' | 'passants' | 'gardes' | 'marcheurs'> & {
+    travaux: (Peuplement['travaux'][number] & { saisonnier: boolean; monastere?: boolean })[]
+    abbaye: Abbaye | null
+  } | null = null
   private pleins: Rect[] = []
   private signature = ''
   private signatureDecor = ''
@@ -339,7 +279,8 @@ export class VillageScene {
   private moi: Perso | null = null
   troisieme = true
   private vitesse = 0
-  private boites: THREE.Box3[] = []
+  /** murs plus hauts qu'un promeneur : la caméra de la balade ne passe pas derrière */
+  private ecrans: THREE.Box3[] = []
   private autres = new Map<string, Autre>()
   private tEnvoi = 0
   private envoiForce = false
@@ -447,7 +388,7 @@ export class VillageScene {
 
     // vider
     for (const o of [...this.groupeBat.children]) { this.groupeBat.remove(o); this.libérer(o) }
-    this.cliquables = []; this.emetteurs = []; this.rotatifs = []; this.collisions = []; this.lampes = null; this.pleins = []
+    this.cliquables = []; this.emetteurs = []; this.rotatifs = []; this.collisions = []; this.lampes = null; this.pleins = []; this.ecrans = []
 
     // les défenses (palissade, muraille, fossé, portes) forment l'enceinte ; le reste occupe les cases du plan
     const items = ordre.map((id, i) => ({ id, i, b: BI[id] })).filter(x => x.b)
@@ -546,34 +487,34 @@ export class VillageScene {
     // parties pleines d'un bâtiment (userData.solide : rectangles x, z, w, d en unités du modèle) : on ne les traverse pas en balade
     const murs = (g: THREE.Object3D) => {
       g.updateMatrixWorld(true)
-      const rects = (g.userData.solide as { x: number; z: number; w: number; d: number }[] | undefined) ?? []
+      const rects = (g.userData.solide as Plein[] | undefined) ?? []
       for (const r of rects) {
         const a = g.localToWorld(new THREE.Vector3(r.x - r.w / 2, 0, r.z - r.d / 2)), b = g.localToWorld(new THREE.Vector3(r.x + r.w / 2, 0, r.z + r.d / 2))
         const x0 = Math.min(a.x, b.x), x1 = Math.max(a.x, b.x), z0 = Math.min(a.z, b.z), z1 = Math.max(a.z, b.z)
         this.pleins.push({ x0, x1, z0, z1 })
-        // une rangée de cercles le long du grand côté
-        const lx = x1 - x0, lz = z1 - z0, rr = Math.min(lx, lz) / 2, n = Math.max(1, Math.round(Math.max(lx, lz) / Math.max(0.5, 2 * rr)))
-        for (let k = 0; k < n; k++) {
-          const t = (k + 0.5) / n
-          this.collisions.push(lx >= lz ? { x: x0 + lx * t, z: (z0 + z1) / 2, r: rr } : { x: (x0 + x1) / 2, z: z0 + lz * t, r: rr })
-        }
+        // ce qui dépasse la tête d'un promeneur arrête aussi la caméra
+        const h = r.h ?? (Math.min(r.w, r.d) > 1 ? 2.2 : 0)
+        if (h > 1) this.ecrans.push(new THREE.Box3(new THREE.Vector3(x0, -3, z0), new THREE.Vector3(x1, g.position.y + h * ECHELLE, z1)))
       }
     }
     // terrain de chaque bâtiment (plan.ts) : il en occupe toute la surface, sans déborder sur les rues ;
     // posé directement sur l'herbe, sans terrain battu
-    const MARGE_RUE = 1.2, MARGE_VOISIN = 0.35, MARGE_DEHORS = 0.6
+    const MARGE_RUE = 1.2, MARGE_VOISIN = 0.35, MARGE_DEHORS = 0.6, MARGE_MUR = 2.2
     const travaux: NonNullable<typeof this.lieux>['travaux'] = []
     const poser = (x: typeof parcelles[number], chantier: boolean) => {
       const t = terrainDe(x)
-      const marge = (rue: boolean) => (!x.coeur ? MARGE_DEHORS : rue ? MARGE_RUE : MARGE_VOISIN) / S
-      const ux0 = t.x0 + marge(t.rues[0]), ux1 = t.x1 - marge(t.rues[1]), uz0 = t.z0 + marge(t.rues[2]), uz1 = t.z1 - marge(t.rues[3])
+      // monastère : une allée entre les bâtiments ; ceux du bord de l'abbaye s'écartent du mur d'enceinte
+      const mon = monastique(x.id) && !perche(x), enceinte = mon && casesDe(x).every(dansAbbaye)
+      const marge = (rue: boolean, mur: boolean) => (mon ? (enceinte && mur ? MARGE_MUR : MARGE_RUE) : !x.coeur ? MARGE_DEHORS : rue ? MARGE_RUE : MARGE_VOISIN) / S
+      const ux0 = t.x0 + marge(t.rues[0], t.x0 < ABBAYE.i0), ux1 = t.x1 - marge(t.rues[1], t.x1 > ABBAYE.i1)
+      const uz0 = t.z0 + marge(t.rues[2], t.z0 < ABBAYE.j0), uz1 = t.z1 - marge(t.rues[3], t.z1 > ABBAYE.j1)
       const cx = (ux0 + ux1) / 2 * S, cz = (uz0 + uz1) / 2 * S, sx = (ux1 - ux0) * S, sz = (uz1 - uz0) * S
       // dimensions du terrain dans le repère du bâtiment (façade vers +z), en unités du modèle
       const tourne = Math.abs(Math.sin(t.theta)) > 0.5
       const lot = { w: (tourne ? sz : sx) / ECHELLE, d: (tourne ? sx : sz) / ECHELLE }
       const roche = dansLaRoche(x.id)
       const g = chantier ? construireChantier(x.id, 500 + x.k, roche ? undefined : lot) : construireBatiment(x.id, x.k + 1, roche ? undefined : lot)
-      g.position.set(cx, 0, cz)
+      g.position.set(cx, perche(x) ? Y_ERMITAGE : 0, cz)
       g.scale.setScalar(ECHELLE)
       g.rotation.y = t.theta
       // mine ou carrière : l'entrée s'ouvre dans le flanc de la montagne contre laquelle est sa case
@@ -587,13 +528,17 @@ export class VillageScene {
       this.rotatifs.push(...((g.userData.spin as THREE.Object3D[] | undefined) ?? []))
       if (roche) this.collisions.push({ x: g.position.x, z: g.position.z, r: rayon(BI[x.id].shape) * ECHELLE })
       else murs(g)
-      emprise(g, x.coeur)
+      // (les bâtiments du monastère ont leurs propres allées)
+      emprise(g, x.coeur || monastique(x.id))
       // les bâtiments de production du dehors ont leurs travailleurs (pas encore pendant le chantier)
-      if (!chantier && exterieur(x.id) && BI[x.id].mo > 0) {
+      // (au monastère : les champs, les vergers et l'enclos, cultivés par les religieux)
+      const cultive = ['champ', 'vigne', 'verger', 'ruches'].includes(BI[x.id].shape)
+      if (!chantier && exterieur(x.id) && BI[x.id].mo > 0 && (!monastique(x.id) || cultive || x.id === 'enclos_mon')) {
         const r = { x0: ux0 * S, x1: ux1 * S, z0: uz0 * S, z1: uz1 * S }
         // mine ou carrière : on reste sur le replat devant l'entrée, pas dans la pente
         const relief = roche ? (px: number, pz: number) => Math.max(0, hauteurSol(px, pz)) : undefined
-        travaux.push({ r, n: Math.min(3, BI[x.id].mo), relief, saisonnier: ['champ', 'vigne', 'verger', 'ruches'].includes(BI[x.id].shape) })
+        // (les navets se récoltent même l'hiver)
+        travaux.push({ r, n: Math.min(3, BI[x.id].mo), relief, saisonnier: cultive && x.id !== 'champ_navet', monastere: monastique(x.id) })
       }
       this.groupeBat.add(g)
       this.cliquables.push(g)
@@ -658,7 +603,9 @@ export class VillageScene {
     ligne(PN.porte, PN.z, PN.porte, 0.5)
     ligne(PS.porte, 0.5, PS.porte, PS.z)
     for (const k of interdites) rues.delete(k)
-    relierIlots(rues, PN, PS, interdites)
+    // (entre les palissades, sans dépasser le village de plus de quelques cases ; réseau principal : la grande rue, devant la porte nord)
+    const bMin = Math.round(PN.z + 0.5), bMax = Math.round(PS.z + 0.5)
+    relierIlots(rues, Math.round(PN.porte + 0.5) + ',1', interdites, (a, b) => b >= bMin && b <= bMax && Math.abs(a) <= 30)
     for (const k of rues) {
       const [a, b] = k.slice(1).split(',').map(Number), x = (a - 0.5) * S, z = (b - 0.5) * S
       if (k[0] === 'h') ajouterLigne(pave, x, z, x + S, z); else ajouterLigne(pave, x, z, x, z + S)
@@ -702,11 +649,22 @@ export class VillageScene {
     paves.count = np
     paves.receiveShadow = true
     this.groupeBat.add(paves)
-    this.poserLampadaires(rues)
 
     // routes de terre : vers les plaines au sud-ouest, vers les mines au nord ; en courbes douces
     const routes = [ROUTE_PLAINES, ROUTE_NORD].map(r => adoucir(r.map(([x, z]) => [x * S, z * S] as [number, number])))
     for (const r of routes) this.groupeBat.add(ruban(r, 2.4, matTerre, 0.009, true))
+
+    // ── l'abbaye autour des bâtiments du monastère : enceinte, porterie, allées, chemin du village ──
+    // (un décor immobile rejoint les bâtiments de même matière : pas d'appel de rendu de plus)
+    const fondre = (g: THREE.Group) => { g.updateMatrix(); for (const m of [...g.children]) { m.applyMatrix4(g.matrix); this.groupeBat.add(m) } }
+    const abbaye = construireAbbaye([...parcelles.map(x => ({ ...x, fini: true })), ...chantiersParcelle.map(x => ({ ...x, fini: false }))], interdites, routes[0])
+    if (abbaye) {
+      murs(abbaye.g)
+      fondre(abbaye.g); fondre(abbaye.pont)
+      for (const c of abbaye.chemins) this.groupeBat.add(ruban(c.pts, c.l, matTerre, 0.008, true))
+      pieds.push(...abbaye.emprises.map(e => ({ ...e, coeur: true })))
+    }
+    this.poserLampadaires(rues, abbaye?.lanternes)
 
     // ── chemins de terre : un réseau libre, comme des sentiers de campagne ──
     // Il part des portes (et de la grande rue entre les palissades) ; chaque bâtiment du dehors s'y raccorde,
@@ -727,7 +685,7 @@ export class VillageScene {
     const base: [number, number][][] = [
       [...echantillons([[PN.porte * S, PN.z * S], [PN.porte * S, (PN.z - 0.6) * S]]), ...echantillons(routes[1])],
       fusionLignes(pave).flatMap(({ horizontal, pos, a, b }) => echantillons(horizontal ? [[a, pos], [b, pos]] : [[pos, a], [pos, b]])),
-      [...echantillons([[PS.porte * S, PS.z * S], [PS.porte * S, (PS.z + 0.6) * S]]), ...echantillons(routes[0])],
+      [...echantillons([[PS.porte * S, PS.z * S], [PS.porte * S, (PS.z + 0.6) * S]]), ...echantillons(routes[0]), ...(abbaye ? echantillons(abbaye.route) : [])],
     ]
     const reseaux = base.map(r => [...r])
     const proche = (pts: [number, number][], x: number, z: number) => {
@@ -792,12 +750,21 @@ export class VillageScene {
     const ponts: typeof traversees = []
     for (const t of traversees.filter(t => !t.rue || t.franc > 0.6).sort((a, b) => b.franc - a.franc))
       if (!ponts.some(o => Math.hypot(o.x - t.x, o.z - t.z) < 7)) ponts.push(t)
+    const marches = abbaye ? [abbaye.marche] : []
+    if (abbaye) this.collisions.push(...abbaye.gardes)
     for (const t of ponts) {
       // en biais, le pont s'allonge pour enjamber les deux berges
-      const g = construirePont((LARGEUR_RIVIERE * S + 1.4) / Math.max(t.franc, 0.45) + 1.2, t.large)
+      const L = (LARGEUR_RIVIERE * S + 1.4) / Math.max(t.franc, 0.45) + 1.2, g = construirePont(L, t.large)
       g.position.set(t.x, 0, t.z); g.rotation.y = -t.angle
-      this.groupeBat.add(g)
+      fondre(g)
+      // on marche sur le tablier (on y monte en un pas)
+      const c = Math.cos(t.angle), s = Math.sin(t.angle)
+      marches.push((x, z) => {
+        const u = Math.abs((x - t.x) * c + (z - t.z) * s), w = Math.abs((z - t.z) * c - (x - t.x) * s)
+        return w > t.large / 2 ? -Infinity : 0.34 * Math.max(0, Math.min(1, (L / 2 + 0.3 - u) / 0.5))
+      })
     }
+    this.marche = (x, z) => marches.reduce((h, m) => Math.max(h, m(x, z)), 0)
 
     // ── où vont les habitants : rues praticables (pas dans l'eau, sauf sur un pont), rondes le long des palissades ──
     const noeuds = new Map<string, [number, number]>(), voisins = new Map<string, string[]>()
@@ -826,7 +793,10 @@ export class VillageScene {
       for (const [x0, x1] of tr) rondes.push({ z, x0, x1, dedans })
     }
     // (les habitants sont placés à la fin, par setSaison : personne aux champs l'hiver)
-    this.lieux = { noeuds, voisins, travaux, pleins: this.pleins, rondes, postes }
+    if (abbaye?.ermite) travaux.push({ r: abbaye.ermite, n: 1, relief: () => Y_ERMITAGE, tenues: ['ermite'], saisonnier: false })
+    this.lieux = { noeuds, voisins, travaux, pleins: this.pleins, rondes, postes, marche: this.marche, abbaye }
+    // (avec le monastère, la caméra peut reculer davantage : il faut de la place pour tout voir)
+    this.controls.maxDistance = (abbaye ? 160 : 125) * ESPACEMENT
 
     // ── enceinte : les deux palissades du MJ, au nord et au sud du village, avec une porte chacune ──
     this.R = 9 * S
@@ -873,7 +843,6 @@ export class VillageScene {
 
     this.regrouper()
     fusionnerStatiques(this.groupeBat, this.cliquables)
-    this.boites = this.cliquables.filter(g => !g.userData.ancre).map(g => new THREE.Box3().setFromObject(g))
     this.decor(empl)
     this.degagerForet(pieds)
     this.materiaux(this.groupeBat); this.materiaux(this.groupeDecor); this.alleger()
@@ -883,19 +852,32 @@ export class VillageScene {
 
   /* ───────── Habitants ───────── */
   /** Place les habitants : passants selon la population, paysans sur les terrains de production (personne aux
-   * champs l'hiver), gardes selon l'armée. Moins nombreux en graphismes bas. */
+   * champs l'hiver), gardes selon l'armée ; moines, nonnes et pèlerins au monastère. Moins nombreux en graphismes bas. */
   private peupler() {
     const l = this.lieux
     if (!l) return
     const bas = this.niveau === 0 ? 0.6 : 1, pop = this.population.villageois ?? 30, hiver = this.saison === 'hiver'
     const passants = Math.round(Math.max(4, Math.min(40, pop * 0.3)) * bas)
     const gardes = Math.round(Math.min(14, this.population.soldats) * bas)
-    this.habitants.peupler({ ...l, travaux: l.travaux.filter(t => !(hiver && t.saisonnier)), passants, gardes })
+    // les religieux cultivent leurs terres (à défaut, des villageois) ; les autres prient au cloître ou vont par les allées
+    let { moines, nonnes } = this.population
+    const travaux = l.travaux.filter(t => !(hiver && t.saisonnier)).map(t => !t.monastere ? t
+      : { ...t, tenues: Array.from({ length: t.n }, (): Tenue | undefined => moines >= nonnes && moines > 0 ? (moines--, 'moine') : nonnes > 0 ? (nonnes--, 'nonne') : undefined) })
+    const a = l.abbaye, marcheurs: NonNullable<Peuplement['marcheurs']> = []
+    if (a) {
+      for (const [tenue, reste, logis] of [['moine', moines, a.moines], ['nonne', nonnes, a.nonnes]] as const) {
+        const n = Math.round(Math.min(9, reste) * bas), prient = a.cloitre.noeuds.size ? Math.round(n * 0.4) : 0
+        marcheurs.push({ tenue, n: prient, reseau: a.cloitre }, { tenue, n: n - prient, reseau: a.reseau, logis })
+      }
+      if (a.pelerins) marcheurs.push({ tenue: 'pelerin', n: Math.round(7 * bas), reseau: a.pelerins })
+    }
+    this.habitants.peupler({ ...l, travaux, passants, gardes, marcheurs })
   }
-  /** Population civile et nombre de soldats (miliciens, soldats, chevaliers) : combien d'habitants dessiner. */
-  setHabitants(villageois: number | null, soldats: number) {
-    if (this.population.villageois === villageois && this.population.soldats === soldats) return
-    this.population = { villageois, soldats }
+  /** Population civile, nombre de soldats (miliciens, soldats, chevaliers), moines et nonnes : combien d'habitants dessiner. */
+  setHabitants(villageois: number | null, soldats: number, moines = 0, nonnes = 0) {
+    const p = this.population
+    if (p.villageois === villageois && p.soldats === soldats && p.moines === moines && p.nonnes === nonnes) return
+    this.population = { villageois, soldats, moines, nonnes }
     this.peupler()
   }
 
@@ -938,8 +920,9 @@ export class VillageScene {
    * Un lampadaire à chaque carrefour des rues, et un coin sur deux le long des rues droites : au coin d'une case,
    * juste au bord du pavé (jamais sur la rue ni sur un bâtiment, qui en restent à 1,2 m). Le jour on voit le poteau
    * et sa lanterne éteinte ; la nuit la lanterne brille et éclaire le sol autour.
+   * autres : lanternes accrochées aux murs (porterie de l'abbaye), qui éclairent de la même façon.
    */
-  private poserLampadaires(rues: Set<string>) {
+  private poserLampadaires(rues: Set<string>, autres: [number, number, number][] = []) {
     const deg = new Map<string, number>()
     for (const e of rues) {
       const [a, b] = e.slice(1).split(',').map(Number)
@@ -966,12 +949,12 @@ export class VillageScene {
     }
     for (const [x, z] of pts) this.collisions.push({ x, z, r: 0.18 })
     // halo autour de chaque lanterne, et flaque de lumière sur le sol
-    const pos = new Float32Array(n * 3)
-    pts.forEach(([x, z], k) => pos.set([x, 3.27, z], k * 3))
+    const feux = [...pts.map(([x, z]): [number, number, number] => [x, 3.27, z]), ...autres]
+    const pos = new Float32Array(feux.flat())
     const gh = new THREE.BufferGeometry(); gh.setAttribute('position', new THREE.BufferAttribute(pos, 3))
     const halo = new THREE.Points(gh, new THREE.PointsMaterial({ map: lueur(), color: 0xffc070, size: 2.6, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending }))
-    const flaques = new THREE.InstancedMesh(new THREE.PlaneGeometry(7, 7).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: lueur(), color: 0xffa850, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending }), n)
-    pts.forEach(([x, z], k) => flaques.setMatrixAt(k, m4.makeTranslation(x, 0.12, z)))
+    const flaques = new THREE.InstancedMesh(new THREE.PlaneGeometry(7, 7).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: lueur(), color: 0xffa850, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending }), feux.length)
+    feux.forEach(([x, , z], k) => flaques.setMatrixAt(k, m4.makeTranslation(x, 0.12, z)))
     halo.visible = flaques.visible = false
     this.groupeBat.add(halo, flaques)
     this.lampes = { halo, flaques }
@@ -1098,6 +1081,12 @@ export class VillageScene {
     }
   }
 
+  /** tabliers des ponts et terrasse de l'ermitage : hauteur où l'on marche (0 ailleurs) */
+  private marche: (x: number, z: number) => number = () => 0
+  /** hauteur des pieds du promeneur : les ponts, et le bas des pentes au bord de la vallée */
+  private sousPieds(x: number, z: number) {
+    return Math.max(this.marche(x, z), horsVallee([x / S, z / S]) > -1 ? solMaillage(x, z) - 0.04 : 0)
+  }
   /** hauteur du terrain (sol et montagnes) en x, z : la caméra reste au-dessus */
   private relief(x: number, z: number) {
     let h = hauteurSol(x, z)
@@ -1235,12 +1224,18 @@ export class VillageScene {
   }
 
   /* ───────── Caméra ───────── */
-  cadrer() {
-    const d = this.R * 1.0 + 14
-    this.controls.target.set(0, 0, 0)
-    this.camera.position.set(d * 0.8, d * 0.75, d)
+  /** vue d'ensemble (le village, et le monastère s'il y en a un), ou le monastère ; vole : la caméra y va en douceur */
+  cadrer(lieu: 'ensemble' | 'monastere' = 'ensemble', vole = false) {
+    const d = this.R * 1.0 + 14, v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z)
+    // avec le monastère, au sud-est, on regarde depuis les plaines : la vallée y est ouverte
+    const [p, c] = lieu === 'monastere' ? [v(-20, 62, 190), v(72, 0, 118)] : this.lieux?.abbaye ? [v(-66, 98, 172), v(38, 0, 52)] : [v(d * 0.8, d * 0.75, d), v(0, 0, 0)]
+    if (vole && !reduit) { this.vol = { p0: this.camera.position.clone(), c0: this.controls.target.clone(), p, c, t: 0 }; this.cible = null; return }
+    this.vol = null
+    this.controls.target.copy(c)
+    this.camera.position.copy(p)
     this.controls.update()
   }
+  private vol: { p0: THREE.Vector3; c0: THREE.Vector3; p: THREE.Vector3; c: THREE.Vector3; t: number } | null = null
 
   setMode(m: Mode) {
     if (m === this.mode) return
@@ -1288,7 +1283,7 @@ export class VillageScene {
       this.autres.set(id, a)
       this.onAutres?.(this.autres.size)
     }
-    a.cible.set(p.x, 0, p.z); a.yaw = p.yaw; a.vu = performance.now()
+    a.cible.set(p.x, this.sousPieds(p.x, p.z), p.z); a.yaw = p.yaw; a.vu = performance.now()
   }
   /** Position du joueur s'il se promène : sert au signal de présence, envoyé même quand l'image est figée. */
   positionBalade(): Position | null {
@@ -1320,18 +1315,23 @@ export class VillageScene {
   private placerCamera() {
     const c = this.camera, p = this.pos
     if (!this.troisieme) {
-      c.position.set(p.x, HAUTEUR_YEUX + Math.sin(this.pas) * 0.035, p.z)
+      c.position.set(p.x, p.y + HAUTEUR_YEUX + Math.sin(this.pas) * 0.035, p.z)
       c.rotation.set(this.pitch, this.yaw, 0)
       return
     }
-    const tete = new THREE.Vector3(p.x, 1.6 * TAILLE_PERSO, p.z)
+    const tete = new THREE.Vector3(p.x, p.y + 1.6 * TAILLE_PERSO, p.z)
     const elev = THREE.MathUtils.clamp(0.3 - this.pitch, 0.05, 1.3)
     const dir = new THREE.Vector3(Math.sin(this.yaw) * Math.cos(elev), Math.sin(elev), Math.cos(this.yaw) * Math.cos(elev))
     // la caméra se rapproche si un bâtiment se trouve entre elle et le personnage
     let dist = 4.2 * TAILLE_PERSO + 0.6
     const ray = new THREE.Ray(tete, dir), pt = new THREE.Vector3()
-    for (const b of this.boites) if (ray.intersectBox(b, pt)) dist = Math.min(dist, Math.max(0.7, pt.distanceTo(tete) - 0.3))
+    for (const b of this.ecrans) {
+      if (b.min.x > tete.x + dist || b.max.x < tete.x - dist || b.min.z > tete.z + dist || b.max.z < tete.z - dist) continue
+      if (ray.intersectBox(b, pt)) dist = Math.min(dist, Math.max(0.7, pt.distanceTo(tete) - 0.3))
+    }
     c.position.copy(tete).addScaledVector(dir, dist)
+    // au bord de la vallée, elle reste au-dessus de la pente
+    c.position.y = Math.max(c.position.y, this.relief(c.position.x, c.position.z) + 0.4)
     c.lookAt(tete.x, tete.y + 0.15, tete.z)
   }
 
@@ -1345,7 +1345,11 @@ export class VillageScene {
     this.anneau.position.set(p.x, 0.05, p.z)
     // l'anneau entoure tout le terrain d'un grand bâtiment
     this.tailleAnneau = Math.max(1, ((g.userData.rayon as number | undefined) ?? 0) / (2.15 * ECHELLE))
-    if (this.mode === 'maquette') this.cible = p.clone()
+    if (this.mode !== 'maquette') return
+    // presque à la verticale sous la caméra : on recule pour le voir de côté
+    const cam = this.camera.position, dx = cam.x - p.x, dz = cam.z - p.z
+    if (Math.hypot(dx, dz) < cam.y * 0.6) this.vol = { p0: cam.clone(), c0: this.controls.target.clone(), p: new THREE.Vector3(p.x - 42, p.y + 44, p.z + 52), c: p.clone(), t: 0 }
+    else this.cible = p.clone()
   }
 
   /** Anime une nuit complète (coucher, nuit, lever) au passage d'un jour. */
@@ -1382,6 +1386,8 @@ export class VillageScene {
     this.hemi.intensity = 0.28 + jour * 0.8
     this.hemi.color.copy(new THREE.Color(0x40557a).lerp(new THREE.Color(0xcfe3f5), jour))
     matFenetre.emissiveIntensity = (1 - jour) * 1.8
+    for (const m of matsVitrail) m.emissiveIntensity = 0.06 + (1 - jour) * 1.45
+    for (const m of matsBlonds) m.emissiveIntensity = jour * 0.16
     // lampadaires : la lanterne s'allume au crépuscule, son halo et la lumière au sol avec elle
     const nuit = Math.min(1, (1 - jour) * 1.3)
     matLanterne.emissiveIntensity = nuit * 3.2
@@ -1409,6 +1415,7 @@ export class VillageScene {
     return o
   }
   private pDown = (e: PointerEvent) => {
+    this.vol = null
     this.ptr = { id: e.pointerId, x: e.clientX, y: e.clientY, bouge: 0 }
     if (this.mode === 'balade') this.renderer.domElement.setPointerCapture(e.pointerId)
   }
@@ -1617,6 +1624,11 @@ export class VillageScene {
         p.x = c.x + dx * Math.cos(a) - dz * Math.sin(a)
         p.z = c.z + dx * Math.sin(a) + dz * Math.cos(a)
       }
+      if (this.vol) {
+        const v = this.vol, k = Math.min(1, v.t += dt / 1.6), e = k * k * (3 - 2 * k)
+        this.camera.position.lerpVectors(v.p0, v.p, e); this.controls.target.lerpVectors(v.c0, v.c, e)
+        if (k >= 1) this.vol = null
+      }
       if (this.cible) {
         this.controls.target.lerp(this.cible, Math.min(1, dt * 4))
         if (this.controls.target.distanceTo(this.cible) < 0.05) this.cible = null
@@ -1661,8 +1673,25 @@ export class VillageScene {
         const dx = p.x - c.x, dz = p.z - c.z, d = Math.hypot(dx, dz), min = c.r + 0.35 * TAILLE_PERSO
         if (d < min && d > 0.0001) { p.x = c.x + dx / d * min; p.z = c.z + dz / d * min }
       }
-      // on reste au fond de la vallée et dans les plaines : les montagnes ne se gravissent pas
-      if (horsVallee([p.x / S, p.z / S]) > 0.4) { p.x = avant.x; p.z = avant.z }
+      const R = 0.35 * TAILLE_PERSO
+      for (const r of this.pleins) {
+        const x = Math.max(r.x0, Math.min(r.x1, p.x)), z = Math.max(r.z0, Math.min(r.z1, p.z)), dx = p.x - x, dz = p.z - z, d = Math.hypot(dx, dz)
+        if (d >= R) continue
+        if (d > 0.0001) { p.x = x + dx / d * R; p.z = z + dz / d * R; continue }
+        // à l'intérieur d'un mur : on en ressort par le côté le plus proche
+        const m = Math.min(p.x - r.x0, r.x1 - p.x, p.z - r.z0, r.z1 - p.z)
+        if (m === p.x - r.x0) p.x = r.x0 - R; else if (m === r.x1 - p.x) p.x = r.x1 + R; else if (m === p.z - r.z0) p.z = r.z0 - R; else p.z = r.z1 + R
+      }
+      // on reste au fond de la vallée et dans les plaines : les montagnes ne se gravissent pas, et on ne grimpe pas
+      // sur un mur (ni n'en saute) ; on glisse alors le long de l'obstacle
+      const y0 = this.sousPieds(avant.x, avant.z)
+      const passe = (x: number, z: number) => horsVallee([x / S, z / S]) <= 0.4 && Math.abs(this.sousPieds(x, z) - y0) < 0.5 + vit
+      if (!passe(p.x, p.z)) {
+        if (passe(p.x, avant.z)) p.z = avant.z
+        else if (passe(avant.x, p.z)) p.x = avant.x
+        else { p.x = avant.x; p.z = avant.z }
+      }
+      p.y = this.sousPieds(p.x, p.z)
     }
     this.vitesse = avant.distanceTo(p) / Math.max(dt, 1e-3)
     this.placerCamera()

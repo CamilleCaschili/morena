@@ -1,6 +1,6 @@
 // Données du mode démo (site lancé sans configuration Supabase) : rien n'est enregistré.
 import type { Village } from '../logic/regles'
-import { REGLES_TABLEUR, EFFETS_TABLEUR } from './economie'
+import { REGLES_TABLEUR, EFFETS_TABLEUR, VERSION_TABLEUR } from './economie'
 
 const clone = <T>(o: T): T => JSON.parse(JSON.stringify(o))
 
@@ -28,5 +28,6 @@ export const VILLAGE_DEMO: Village = {
   regles: {
     regles: clone(REGLES_TABLEUR),
     effets: clone(EFFETS_TABLEUR),
+    versionTableur: VERSION_TABLEUR,
   },
 }

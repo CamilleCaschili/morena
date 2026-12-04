@@ -3,11 +3,13 @@ import { ref, computed } from 'vue'
 import { store, modifier } from '../logic/store'
 import { B, CATS, EMPL, RL, JAUGES, type Batiment, type CatKey, type ResKey, type JaugeKey } from '../data/catalogue'
 import { METIERS } from '../data/economie'
-import { statut, effCost, attente, previsionSaisons, emplOk, cnt, effetsDe, decrireEffet, lancerChantier, chantiers, dureeChantier, reqsDe, mainOeuvre, estDefense, metierDe, artisansLibres, gisementsLibres, tirerQualite, lancer, fmt, texteRepousses, type Statut } from '../logic/regles'
+import { statut, effCost, attente, previsionSaisons, emplOk, cnt, effetsDe, decrireEffet, lancerChantier, chantiers, dureeChantier, reqsDe, mainOeuvre, disponibles, estDefense, metierDe, artisansLibres, gisementsLibres, tirerQualite, lancer, fmt, texteRepousses, type Statut } from '../logic/regles'
 import { dateMin } from '../logic/calendrier'
 import { dansEnceinte } from '../logic/plan'
 
 const mode = ref<'ok' | 'bientot' | 'tous'>('ok')
+/** le village et le monastère ont chacun leur onglet ; une recherche regarde dans les deux */
+const lieu = ref<'village' | 'monastere'>('village')
 const cat = ref<'' | CatKey>('')
 const q = ref('')
 const autresEmpl = ref(false)
@@ -24,13 +26,14 @@ const mo = computed(() => mainOeuvre(v.value.etat))
 const libres = computed(() => gisementsLibres(v.value.etat))
 const choixGis = ref('')
 
-const base = computed(() => B.filter(b => b.cost && (autresEmpl.value || emplOk(v.value.etat, b))))
+const ici = (b: Batiment) => !!q.value.trim() || (b.cat === 'monastere') === (lieu.value === 'monastere')
+const base = computed(() => B.filter(b => b.cost && ici(b) && (autresEmpl.value || emplOk(v.value.etat, b))))
 const nbOk = computed(() => base.value.filter(b => st(b) === 'ok').length)
 const nbBientot = computed(() => base.value.filter(b => BIENTOT.includes(st(b))).length)
 
 const liste = computed(() => {
   let l = base.value
-  if (cat.value) l = l.filter(b => b.cat === cat.value)
+  if (cat.value && lieu.value === 'village') l = l.filter(b => b.cat === cat.value)
   if (q.value.trim()) { const s = q.value.trim().toLowerCase(); l = l.filter(b => b.nom.toLowerCase().includes(s)) }
   if (mode.value === 'ok') l = l.filter(b => st(b) === 'ok')
   else if (mode.value === 'bientot') l = l.filter(b => BIENTOT.includes(st(b)))
@@ -50,7 +53,7 @@ function carte(b: Batiment) {
     reqs: reqsDe(e, b),
     metier: metierDe(v.value.regles, b.id),
     jauges: (Object.keys(JAUGES) as JaugeKey[]).filter(k => b.jauges[k]).map(k => `${fmt(b.jauges[k])} ${JAUGES[k]}`),
-    moLibre: mo.value ? (estDefense(b) ? mo.value.libresArmee : mo.value.libres) : null,
+    moLibre: mo.value ? disponibles(mo.value, b) : null,
     effets: effetsDe(v.value.regles, b.id).map(decrireEffet),
     depense: Object.entries(ec).map(([k, n]) => `${n} ${RL[k as ResKey].toLowerCase()}`).join(', '),
   }
@@ -78,14 +81,18 @@ async function construire(b: Batiment, choisirPlace = false) {
 <template>
   <section>
     <div class="filtres">
+      <div class="seg" role="group" aria-label="Lieu">
+        <button type="button" :aria-pressed="lieu === 'village'" @click="lieu = 'village'">Village</button>
+        <button type="button" :aria-pressed="lieu === 'monastere'" @click="lieu = 'monastere'">Monastère</button>
+      </div>
       <div class="seg" role="group" aria-label="Filtrer">
         <button type="button" :aria-pressed="mode === 'ok'" @click="mode = 'ok'">Constructible ({{ nbOk }})</button>
         <button type="button" :aria-pressed="mode === 'bientot'" @click="mode = 'bientot'">Manque des ressources ({{ nbBientot }})</button>
         <button type="button" :aria-pressed="mode === 'tous'" @click="mode = 'tous'">Tous</button>
       </div>
-      <select id="f-cat" v-model="cat" aria-label="Catégorie">
+      <select v-if="lieu === 'village'" id="f-cat" v-model="cat" aria-label="Catégorie">
         <option value="">Toutes catégories</option>
-        <option v-for="(l, k) in CATS" :key="k" :value="k">{{ l }}</option>
+        <template v-for="(l, k) in CATS" :key="k"><option v-if="k !== 'monastere'" :value="k">{{ l }}</option></template>
       </select>
       <input id="f-q" v-model="q" type="search" placeholder="Chercher un bâtiment" aria-label="Chercher">
       <label class="muted chk"><input id="f-empl" v-model="autresEmpl" type="checkbox"> Autres emplacements</label>

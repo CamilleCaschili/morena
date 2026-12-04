@@ -1,11 +1,12 @@
-// Catalogue de Morena, repris du tableur du MJ (batiments_village expé.xlsx)
+// Catalogue de Morena, repris du tableur du MJ (batiments_village.xlsx)
 export type ResKey =
   | 'nourriture' | 'bois' | 'pierre' | 'pt' | 'tissu' | 'charbon' | 'cuir' | 'or'
   | 'fer' | 'cuivre' | 'argent' | 'minerai_or' | 'titane' | 'gres' | 'granit' | 'jade' | 'soufre' | 'diamant'
   | 'metal' | 'acier' | 'lingot_or'
-  | 'biere' | 'vin'
+  | 'biere' | 'vin' | 'spiritueux'
+  | 'chou' | 'navet' | 'herbes' | 'repas'
   | 'arme_fer' | 'arme_acier' | 'armure_cuir' | 'armure_fer' | 'armure_acier'
-export type CatKey = 'base' | 'sante' | 'commerce' | 'industrie' | 'agri' | 'defense' | 'loisirs' | 'special'
+export type CatKey = 'base' | 'sante' | 'commerce' | 'industrie' | 'agri' | 'monastere' | 'defense' | 'loisirs' | 'special'
 export type EmplKey = 'T' | 'M' | 'F' | 'P' | 'E' | 'C' | 'V' | 'PE'
 export type Shape =
   | 'maison' | 'atelier' | 'grand' | 'grange' | 'tour' | 'chapelle' | 'puits' | 'champ' | 'verger' | 'vigne'
@@ -27,7 +28,7 @@ export interface Batiment {
   taille: [number, number] | null
 }
 
-export type GroupeRes = 'base' | 'minerai' | 'metal' | 'boisson' | 'equip'
+export type GroupeRes = 'base' | 'minerai' | 'metal' | 'boisson' | 'monastere' | 'equip'
 export const RES: { k: ResKey; l: string; g: GroupeRes }[] = [
   { k: 'or', l: 'Or (PO)', g: 'base' }, { k: 'nourriture', l: 'Nourriture', g: 'base' }, { k: 'bois', l: 'Bois', g: 'base' },
   { k: 'pierre', l: 'Pierre', g: 'base' }, { k: 'pt', l: 'Pierre taillée', g: 'base' }, { k: 'tissu', l: 'Tissu', g: 'base' },
@@ -36,17 +37,19 @@ export const RES: { k: ResKey; l: string; g: GroupeRes }[] = [
   { k: 'minerai_or', l: "Minerai d'or", g: 'minerai' }, { k: 'titane', l: 'Titane', g: 'minerai' }, { k: 'gres', l: 'Grès rouge', g: 'minerai' },
   { k: 'granit', l: 'Granit blanc', g: 'minerai' }, { k: 'jade', l: 'Jade', g: 'minerai' }, { k: 'soufre', l: 'Soufre', g: 'minerai' }, { k: 'diamant', l: 'Diamant', g: 'minerai' },
   { k: 'metal', l: 'Fer forgé', g: 'metal' }, { k: 'acier', l: "Lingot d'acier", g: 'metal' }, { k: 'lingot_or', l: "Lingot d'or", g: 'metal' },
-  { k: 'biere', l: 'Bière', g: 'boisson' }, { k: 'vin', l: 'Vin', g: 'boisson' },
+  { k: 'biere', l: 'Bière', g: 'boisson' }, { k: 'vin', l: 'Vin', g: 'boisson' }, { k: 'spiritueux', l: 'Spiritueux', g: 'boisson' },
+  { k: 'chou', l: 'Chou', g: 'monastere' }, { k: 'navet', l: 'Navet', g: 'monastere' }, { k: 'herbes', l: 'Herbes médicinales', g: 'monastere' },
+  { k: 'repas', l: 'Nourriture monastique', g: 'monastere' },
   { k: 'arme_fer', l: 'Arme en fer', g: 'equip' }, { k: 'arme_acier', l: 'Arme en acier', g: 'equip' }, { k: 'armure_cuir', l: 'Armure en cuir', g: 'equip' },
   { k: 'armure_fer', l: 'Armure en fer', g: 'equip' }, { k: 'armure_acier', l: 'Armure en acier', g: 'equip' },
 ]
-export const GROUPES_RES: Record<GroupeRes, string> = { base: 'Ressources', minerai: 'Minerais et roches', metal: 'Métaux', boisson: 'Boissons', equip: 'Équipement' }
+export const GROUPES_RES: Record<GroupeRes, string> = { base: 'Ressources', minerai: 'Minerais et roches', metal: 'Métaux', boisson: 'Boissons', monastere: 'Monastère', equip: 'Équipement' }
 export const RL = Object.fromEntries(RES.map(r => [r.k, r.l])) as Record<ResKey, string>
 const COSTK: ResKey[] = ['bois', 'pierre', 'pt', 'nourriture', 'metal', 'tissu']
 
 export const CATS: Record<CatKey, string> = {
   base: 'Bâtiments de base', sante: 'Services & santé', commerce: 'Commerces', industrie: 'Industries & artisanat',
-  agri: 'Agriculture', defense: 'Défenses', loisirs: 'Loisirs & culture', special: 'Spécifique emplacement',
+  agri: 'Agriculture', monastere: 'Monastère', defense: 'Défenses', loisirs: 'Loisirs & culture', special: 'Spécifique emplacement',
 }
 export const EMPL: Record<EmplKey, string> = {
   T: 'Tous', M: 'Montagne', F: 'Lisière de forêt', P: 'Plaine', E: 'Bord de mer', C: 'Croisement de routes',
@@ -114,6 +117,25 @@ const RAW: Raw[] = [
 ['cuisines','Cuisines communes','agri','T',[20,0,0,20,5,0],3,'moulin|moulin_eau|moulin_vent','grand',{mat:'bois',roof:'rouge'},'Apporte 1d20 Nourriture par mois, même en hiver'],
 ['boucher','Boucher-charcutier','agri','T',[8,0,0,12,10,0],2,'elevage','maison',{roof:'rouge'},'+1 Prospérité (viande conservée, moins de gaspillage)',[1,0,0]],
 ['cuisines_chateau','Cuisines de château','agri','T',[15,10,25,30,10,20],3,'bastion|bastion_roc','grand',{mat:'pierre',roof:'ardoise'},'Apporte 1d100 Nourriture par mois, même en hiver'],
+['chapelle_mon','Chapelle monastique','monastere','T',[15,25,10,0,0,15],3,'','chapelle',{mat:'pierre'},'+2 Cohésion (cœur spirituel du monastère)',[0,2,0]],
+['dortoir_moines','Dortoir des moines','monastere','T',[20,15,0,0,0,10],0,'chapelle_mon','grand',{mat:'pierre'},'+1 Cohésion (communauté organisée) ; loge jusqu\'à 12 moines',[0,1,0]],
+['dortoir_nonnes','Dortoir des nonnes','monastere','T',[20,15,0,0,0,10],0,'chapelle_mon','grand',{mat:'pierre'},'+1 Cohésion (communauté organisée) ; loge jusqu\'à 12 nonnes',[0,1,0]],
+['scriptorium','Scriptorium','monastere','T',[18,10,0,0,0,8],3,'chapelle_mon','grand',{mat:'pierre'},'+2 Cohésion (préservation du savoir) ; peut copier des textes rares (accroche narrative)',[0,2,0]],
+['cloitre','Cloître','monastere','T',[10,25,15,0,0,0],0,'chapelle_mon','place',{mat:'pierre'},'+2 Cohésion (espace de méditation et de vie communautaire) ; cœur architectural du monastère',[0,2,0]],
+['abbatiale','Église abbatiale','monastere','T',[20,45,35,0,15,25],6,'chapelle_mon,cloitre','chapelle',{mat:'pierre',big:true},'+3 Cohésion (pôle spirituel majeur) ; attire des pèlerins (+1 Prospérité) ; accroche narrative forte',[1,3,0]],
+['tresorerie','Trésorerie','monastere','T',[0,20,25,0,20,0],2,'chapelle_mon','tour',{mat:'pierre'},'+1 Prospérité ; sécurise les richesses du monastère (protégées contre les vols)',[1,0,0]],
+['ermitage','Ermitage','monastere','T',[15,0,0,5,0,5],1,'chapelle_mon','maison',{mat:'pierre'},'+1 Cohésion ; abrite un ermite sage (oracle, quêtes, savoir ancien) ; accroche narrative',[0,1,0]],
+['enclos_mon','Enclos monastique','monastere','T',[15,10,0,0,5,0],2,'','grange',{mat:'pierre'},'Débloque les bâtiments agricoles du monastère ; abrite volailles et petit bétail'],
+['ferme_baies','Ferme à baies','monastere','T',[10,0,0,5,0,0],2,'enclos_mon','verger',{},'+1 Prospérité ; produit 1d20 Nourriture par tour',[1,0,0]],
+['ferme_herbes','Ferme à herbes médicinales','monastere','T',[10,0,0,5,0,0],2,'enclos_mon','verger',{flowers:true},'+1 Cohésion ; produit des herbes médicinales ; réduit l\'impact des crises sanitaires ; alimente l\'Hospice',[0,1,0]],
+['champ_chou','Champ de chou','monastere','T',[8,0,0,5,0,0],2,'enclos_mon','champ',{},'Produit 1d20 choux par tour (ne fonctionne pas l\'hiver)'],
+['champ_navet','Champ de navets','monastere','T',[8,0,0,5,0,0],2,'enclos_mon','champ',{},'Produit 1d20 navets par tour (fonctionne l\'hiver, racines résistantes)'],
+['grange_mon','Grange monastique','monastere','T',[25,10,0,0,0,0],2,'enclos_mon','grange',{mat:'pierre'},'Stocke la nourriture du monastère (évite malus saisonnier) ; capacité 200 Nourriture'],
+['cuisine_mon','Cuisine monastique','monastere','T',[15,10,0,15,5,0],2,'champ_chou|champ_navet','grand',{mat:'pierre'},'+1 Cohésion ; produit la nourriture des moines : 1 navet + 1 chou + 1 alcool au choix donnent 2 nourriture monastique',[0,1,0]],
+['refectoire','Réfectoire','monastere','T',[20,10,0,10,0,8],2,'cuisine_mon','grand',{mat:'pierre'},'+1 Cohésion ; produit 1d20 Nourriture par tour (repas communautaire)',[0,1,0]],
+['hospice','Hospice','monastere','T',[15,15,0,10,0,12],3,'ferme_herbes','grand',{mat:'pierre'},'+2 Cohésion ; réduit fortement l\'impact des crises sanitaires ; soigne les villageois et PJ',[0,2,0]],
+['distillerie','Distillerie','monastere','T',[20,15,10,0,5,0],2,'ferme_baies,tonnelier','atelier',{mat:'pierre'},'+1 Prospérité ; produit 1d10 alcool spiritueux par tour',[1,0,0]],
+['chai','Chai','monastere','T',[20,15,0,0,5,0],2,'vignoble|brasseur|distillerie','grange',{mat:'pierre'},'+1 Prospérité ; stocke et vieillit le vin et la bière du monastère ; améliore d\'un cran la qualité de la bière ou du vin (un seul à la fois)',[1,0,0]],
 ['palissade','Palissade simple','defense','T',[30,0,0,0,0,0],3,'','palissade',{},'+1 Sécurité',[0,0,1]],
 ['muraille','Muraille en pierre','defense','T',[12,20,45,0,0,0],7,'palissade','mur',{},'+2 Sécurité',[0,0,2]],
 ['tour_guet','Tour de guet','defense','T',[15,10,15,0,10,0],4,'palissade','tour',{mat:'bois',roof:'ardoise'},'+1 Sécurité ; révèle les événements à l\'avance',[0,0,1]],
@@ -169,6 +191,10 @@ const TAILLES: Record<string, [number, number]> = {
   silos: [4, 4], elevage_ext: [10, 10], moulin_vent: [4, 4], orfevrerie: [2, 2], bastion_roc: [10, 6], carriere_ind: [4, 4],
   grand_marche: [3, 3], relais: [2, 2], peage: [2, 2], port: [8, 2], chantier_naval: [4, 2], phare: [4, 4],
   garnison: [4, 4], antenne: [2, 2], scierie_ind: [4, 4], trappeurs: [2, 2], sanctuaire: [2, 2], moulin_eau: [2, 4],
+  // monastère
+  chapelle_mon: [3, 5], dortoir_moines: [2, 4], dortoir_nonnes: [2, 4], scriptorium: [2, 3], cloitre: [4, 4], abbatiale: [6, 10],
+  tresorerie: [2, 2], ermitage: [1, 1], enclos_mon: [6, 6], ferme_baies: [4, 4], ferme_herbes: [4, 4], champ_chou: [6, 4], champ_navet: [6, 4],
+  grange_mon: [4, 4], cuisine_mon: [2, 3], refectoire: [3, 3], hospice: [3, 4], distillerie: [3, 3], chai: [3, 3],
   // gisements déjà exploités au début de la partie : la taille d'une Mine
   mine_fer: [4, 4], mine_precieuse: [4, 4],
 }

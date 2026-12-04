@@ -4,11 +4,11 @@ import { store, modifier, estMj } from '../logic/store'
 import { RES, RL, GROUPES_RES, nomBat, type ResKey, type GroupeRes } from '../data/catalogue'
 import {
   MARCHANDISES, RECETTES, METIERS, MILITAIRES, GRADES, COMMERCE, MINERAIS, PRIX_VILLAGEOIS, DE_ARTISAN, DE_ARTISAN_GUILDE, DE_PROSPECTION,
-  desGisement, type Grade, type Recette,
+  BOISSONS_CHAI, DE_BOISSON, estBoisson, desGisement, type Boisson, type Grade, type Recette,
 } from '../data/economie'
 import {
   mainOeuvre, prixDe, commerceOuvert, echanger, atelierOk, maxFabrication, fabriquer, artisansLibres, batDuMetier,
-  gisements, cnt, lancer, nbTxt, arrondi,
+  gisements, cnt, lancer, nbTxt, arrondi, chaiDe, qualiteDe,
 } from '../logic/regles'
 
 const v = computed(() => store.village!)
@@ -80,6 +80,14 @@ const echange = (k: ResKey, sens: 1 | -1) => {
   }).then(ok => dire(ok ? `${sens > 0 ? 'Acheté' : 'Vendu'} : ${n} ${RL[k].toLowerCase()}.` : err))
 }
 
+/* ── Chai : un cran de qualité en plus, sur une seule boisson à la fois ── */
+const chai = computed(() => chaiDe(v.value.etat))
+const choisirChai = (k: Boisson) => modifier(e => {
+  if (!chaiDe(e) || chaiDe(e) === k) return false
+  e.chai = k
+  return [{ type: 'constr', texte: `Le chai améliore maintenant la qualité ${DE_BOISSON[k]}.` }]
+})
+
 /* ── Fabrication ── */
 const nbFab = ref<Record<string, number>>({})
 const liste = (o: Partial<Record<ResKey, number>>) => (Object.entries(o) as [ResKey, number][]).map(([k, q]) => `${q} ${RL[k].toLowerCase()}`).join(' + ')
@@ -137,7 +145,8 @@ const etatGisement = (id: string) => {
         <h2>Population</h2>
         <template v-if="mo">
           <div class="chiffres">
-            <div><span class="l">Villageois</span><b class="num">{{ mo.villageois }}</b></div>
+            <div><span class="l">Villageois</span><b class="num">{{ mo.villageois + mo.religieux }}</b></div>
+            <div v-if="mo.religieux"><span class="l">Dont moines et nonnes</span><b class="num">{{ mo.religieux }}</b></div>
             <div><span class="l">Main-d’œuvre libre</span><b class="num" :class="{ m: mo.libres < 0 }">{{ mo.libres }}</b></div>
             <div><span class="l">Au travail</span><b class="num">{{ mo.occupes }}</b></div>
             <div><span class="l">Artisans</span><b class="num">{{ mo.artisans }}</b></div>
@@ -145,7 +154,7 @@ const etatGisement = (id: string) => {
             <div><span class="l">Militaires libres</span><b class="num" :class="{ m: mo.libresArmee < 0 }">{{ mo.libresArmee }}</b></div>
           </div>
           <p v-if="mo.libres < 0 || mo.libresArmee < 0" class="flag petit">Il y a plus de postes que de bras : le MJ peut corriger les chiffres dans Règles.</p>
-          <p class="muted petit">Chaque bâtiment occupe sa main-d’œuvre tant qu’il existe. Les défenses sont tenues par les militaires. Chaque villageois mange 1 nourriture par mois ; tous les 2 mois, la population grandit de 1d10 %.</p>
+          <p class="muted petit">Chaque bâtiment occupe sa main-d’œuvre tant qu’il existe. Les défenses sont tenues par les militaires. Chaque villageois mange 1 nourriture par mois ; tous les 2 mois, la population grandit de 1d10 %.<template v-if="mo.religieux"> Les moines et les nonnes tiennent le monastère et mangent ce que fait leur cuisine.</template></p>
         </template>
         <p v-else class="banner info">Le MJ n’a pas encore indiqué le nombre de villageois (onglet Règles). En attendant, la main-d’œuvre n’est pas vérifiée et le recrutement est fermé.</p>
         <div v-if="Object.values(v.etat.artisans || {}).some(n => n)" class="tags">
@@ -179,7 +188,7 @@ const etatGisement = (id: string) => {
             <button class="btn" type="button" :disabled="!entier(nbMil) || !mo || mo.libres < entier(nbMil) || equipManquant(grade, entier(nbMil)).length > 0" @click="former">Former</button>
           </div>
           <p class="muted petit">
-            {{ MILITAIRES[grade].nom }} : {{ liste(MILITAIRES[grade].equipement) }}, puis {{ MILITAIRES[grade].nourriture }} nourriture{{ MILITAIRES[grade].boisson ? ` + ${MILITAIRES[grade].boisson} bière ou vin` : '' }}{{ MILITAIRES[grade].or ? ` + ${MILITAIRES[grade].or} PO` : '' }} par mois. Pris parmi les villageois libres.
+            {{ MILITAIRES[grade].nom }} : {{ liste(MILITAIRES[grade].equipement) }}, puis {{ MILITAIRES[grade].nourriture }} nourriture{{ MILITAIRES[grade].boisson ? ` + ${MILITAIRES[grade].boisson} bière, vin ou spiritueux` : '' }}{{ MILITAIRES[grade].or ? ` + ${MILITAIRES[grade].or} PO` : '' }} par mois. Pris parmi les villageois libres.
             <span v-if="equipManquant(grade, entier(nbMil) || 1).length" class="m">Manque : {{ equipManquant(grade, entier(nbMil) || 1).join(', ') }}.</span>
           </p>
         </fieldset>
@@ -197,7 +206,7 @@ const etatGisement = (id: string) => {
               <tbody>
                 <tr class="sous"><th colspan="5">{{ gr.l }}</th></tr>
                 <tr v-for="r in gr.items" :key="r.k" :class="{ off: r.prix == null }">
-                  <td>{{ r.l }}<span v-if="(r.k === 'biere' || r.k === 'vin') && v.etat.qualites?.[r.k]" class="muted"> (qualité {{ v.etat.qualites[r.k] }})</span></td>
+                  <td>{{ r.l }}<span v-if="estBoisson(r.k) && v.etat.qualites?.[r.k]" class="muted"> (qualité {{ qualiteDe(v.etat, r.k) }}{{ chai === r.k ? ', avec le chai' : '' }})</span></td>
                   <td class="r num">{{ r.stock }}</td>
                   <td class="r num">{{ r.prix == null ? '—' : nbTxt(r.prix) + ' PO' }}</td>
                   <td><input :id="'m-' + r.k" type="number" min="1" class="q" :value="qte[r.k] ?? 1" :disabled="r.prix == null" @input="qte[r.k] = entier(($event.target as HTMLInputElement).value)"></td>
@@ -214,7 +223,13 @@ const etatGisement = (id: string) => {
           </table>
         </div>
       </fieldset>
-      <p class="muted petit">Achat et vente au même prix. Le prix de la bière et du vin dépend de leur qualité (1 PA à 1 PO). Le MJ peut changer les prix dans Règles.</p>
+      <div v-if="chai" class="ligne chai">
+        <label class="field">Le chai fait vieillir
+          <select id="e-chai" :value="chai" :disabled="store.enCours" @change="choisirChai(($event.target as HTMLSelectElement).value as Boisson)"><option v-for="k in BOISSONS_CHAI" :key="k" :value="k">{{ RL[k] }}</option></select>
+        </label>
+        <span class="muted petit">Un cran de qualité en plus, sur une seule boisson à la fois.</span>
+      </div>
+      <p class="muted petit">Achat et vente au même prix. Le prix des boissons dépend de leur qualité : 1 PA à 1 PO pour la bière et le vin, 5 PA à 5 PO pour les spiritueux. Le MJ peut changer les prix dans Règles.</p>
       <details>
         <summary>Autres marchandises du tableur (prix de référence)</summary>
         <div class="tablewrap">
@@ -305,6 +320,7 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; display: flex; flex-d
 .nm { font-weight: 800 }
 details { margin-top: 8px }
 summary { cursor: pointer; font-weight: 600 }
-.mj-ajout { margin-top: 10px }
+.mj-ajout, .chai { margin-top: 10px }
+.chai { align-items: center }
 .flag { color: var(--bad) }
 </style>

@@ -1,7 +1,8 @@
 import { B, BI, RES, RL, CATS, JAUGES, nomBat, type Batiment, type ResKey, type CatKey, type JaugeKey } from '../data/catalogue'
 import {
-  PRIX, PRIX_QUALITE, BOISSONS, qualiteDuJet, COMMERCE, METIERS, MILITAIRES, GRADES, NAISSANCE_TOUS, desGisement,
-  type Boisson, type Grade, type Recette,
+  PRIX, PRIX_QUALITE, BOISSONS, BOISSONS_CHAI, DE_BOISSON, estBoisson, qualiteDuJet, COMMERCE, METIERS, MILITAIRES, GRADES, NAISSANCE_TOUS, desGisement,
+  DORTOIRS, PAR_DORTOIR, REGLES_TABLEUR, VERSION_TABLEUR, AJOUTS_TABLEUR,
+  type Boisson, type Grade, type Recette, type Religieux,
 } from '../data/economie'
 import { saisonDe, dateMin, SAISONS, ORDRE_SAISONS, type Saison } from './calendrier'
 import { calculerPlan, placesLibres, memePlace, figerPlan, type Place } from './plan'
@@ -25,8 +26,12 @@ export interface Etat {
   chantiers?: Chantier[]
   artisans?: Record<string, number>
   armee?: Partial<Record<Grade, number>>
+  /** moines et nonnes, si le MJ en a noté moins que les dortoirs n'en logent (voir nbReligieux) */
+  religieux?: Partial<Record<Religieux, number>>
   gisements?: Gisement[]
   qualites?: Partial<Record<Boisson, number>>
+  /** boisson que le chai fait vieillir (voir chaiDe) */
+  chai?: Boisson
   /** place choisie pour chaque exemplaire (clé « id:n », voir cleInstance) ; les autres sont placés automatiquement */
   places?: Record<string, Place>
   /** version du plan des places : celles d'une ancienne carte sont oubliées (voir VERSION_PLAN) */
@@ -52,9 +57,24 @@ export interface Regles {
   regles: Regle[]; effets: Effet[]; durees?: Record<string, number>
   prix?: Partial<Record<ResKey, number | null>>
   metiers?: Record<string, string>
+  /** version du tableur dont viennent les règles (voir completerRegles) */
+  versionTableur?: number
 }
 export interface Village { id: number; etat: Etat; regles: Regles; version: number; updated_at: string; updated_by: string | null }
 export interface LogEntry { type: 'jour' | 'constr' | 'mj'; texte: string }
+
+/**
+ * Village enregistré avec une version plus ancienne du tableur : on ajoute les règles des nouveaux bâtiments, sans
+ * toucher à ce que le MJ a réglé. (Elles sont écrites dans la base la prochaine fois que le MJ modifie les règles.)
+ */
+export function completerRegles(r: Regles): Regles {
+  const v = r.versionTableur ?? 1
+  if (v >= VERSION_TABLEUR) return r
+  const nouvelles = new Set(Object.entries(AJOUTS_TABLEUR).filter(([n]) => Number(n) > v).flatMap(([, ids]) => ids))
+  const la = new Set((r.regles || []).map(x => x.id))
+  const ajout = REGLES_TABLEUR.filter(x => nouvelles.has(x.id) && !la.has(x.id)).map(x => ({ ...x }))
+  return { ...r, regles: [...(r.regles || []), ...ajout], versionTableur: VERSION_TABLEUR }
+}
 
 export const D100_MOYENNE = 50.5
 export const moyenneDe = (faces: number) => (faces + 1) / 2
@@ -136,34 +156,66 @@ export function terminerChantiers(e: Etat, tous = false): string[] {
   }
   return finis.map(c => c.id)
 }
-/** Bière ou vin : tire la qualité au d20 au premier brasseur ou vignoble. Renvoie le texte pour le journal. */
+/** Bière, vin ou spiritueux : tire la qualité au d20 au premier brasseur, vignoble ou distillerie. Renvoie le texte pour le journal. */
 export function tirerQualite(e: Etat, b: Batiment, d20: number): string {
-  const k = BOISSONS[b.id as keyof typeof BOISSONS]
+  const k = BOISSONS[b.id]
   if (!k || e.qualites?.[k]) return ''
   const q = qualiteDuJet(d20)
   ;(e.qualites ||= {})[k] = q
-  return ` Qualité ${k === 'biere' ? 'de la bière' : 'du vin'} : niveau ${q} (d20 : ${d20}).`
+  return ` Qualité ${DE_BOISSON[k]} : niveau ${q} (d20 : ${d20}).`
 }
+/** Boisson que le chai fait vieillir (la bière ou le vin, un seul à la fois), ou null sans chai. */
+export function chaiDe(e: Etat): Boisson | null {
+  if (!cnt(e, 'chai')) return null
+  if (e.chai && BOISSONS_CHAI.includes(e.chai)) return e.chai
+  return cnt(e, 'brasseur') || !cnt(e, 'vignoble') ? 'biere' : 'vin'
+}
+/** Qualité d'une boisson (1 à 4), avec le cran que gagne celle du chai. */
+export const qualiteDe = (e: Etat, k: Boisson) => Math.min(4, (e.qualites?.[k] || 1) + (chaiDe(e) === k ? 1 : 0))
 
 /* ── Main-d'œuvre, artisans et armée ── */
 export const estDefense = (b: Batiment) => b.cat === 'defense'
 export const nbArmee = (e: Etat) => GRADES.reduce((s, g) => s + (e.armee?.[g] || 0), 0)
 export const nbArtisans = (e: Etat) => Object.values(e.artisans || {}).reduce((s, n) => s + n, 0)
-export interface MainOeuvre { villageois: number; artisans: number; occupes: number; libres: number; armee: number; occupesArmee: number; libresArmee: number }
+/* Moines et nonnes : ils comptent dans la population, mais pas dans la main-d'œuvre ni dans la nourriture du village.
+ * Ils tiennent le monastère ; les villageois n'y prennent que les postes qui restent. */
+export const estMonastere = (b: Batiment) => b.cat === 'monastere'
+/** places dans les dortoirs */
+export const placesReligieux = (e: Etat, k: Religieux) => cnt(e, DORTOIRS[k]) * PAR_DORTOIR
+/** les dortoirs se remplissent dès qu'ils sont construits, sauf si le MJ a noté moins de monde */
+export const nbReligieux = (e: Etat, k: Religieux) => Math.min(placesReligieux(e, k), e.religieux?.[k] ?? Infinity)
+export const tousReligieux = (e: Etat) => nbReligieux(e, 'moines') + nbReligieux(e, 'nonnes')
+export interface MainOeuvre {
+  villageois: number; artisans: number; occupes: number; libres: number
+  armee: number; occupesArmee: number; libresArmee: number
+  religieux: number; libresReligieux: number
+}
 /** null tant que le MJ n'a pas indiqué le nombre de villageois */
 export function mainOeuvre(e: Etat): MainOeuvre | null {
   if (e.villageois == null) return null
-  let occupes = 0, occupesArmee = 0
-  const compter = (id: string, n: number) => { const b = BI[id]; if (!b) return; if (estDefense(b)) occupesArmee += b.mo * n; else occupes += b.mo * n }
+  let postes = 0, postesArmee = 0, postesMonastere = 0
+  const compter = (id: string, n: number) => {
+    const b = BI[id]; if (!b) return
+    if (estDefense(b)) postesArmee += b.mo * n
+    else if (estMonastere(b)) postesMonastere += b.mo * n
+    else postes += b.mo * n
+  }
   for (const [id, n] of Object.entries(e.bat || {})) compter(id, n)
   for (const c of chantiers(e)) compter(c.id, 1)
-  const artisans = nbArtisans(e), armee = nbArmee(e)
-  return { villageois: e.villageois, artisans, occupes, libres: e.villageois - artisans - occupes, armee, occupesArmee, libresArmee: armee - occupesArmee }
+  const artisans = nbArtisans(e), armee = nbArmee(e), religieux = tousReligieux(e)
+  const occupes = postes + Math.max(0, postesMonastere - religieux)
+  return {
+    villageois: e.villageois, artisans, occupes, libres: e.villageois - artisans - occupes,
+    armee, occupesArmee: postesArmee, libresArmee: armee - postesArmee,
+    religieux, libresReligieux: Math.max(0, religieux - postesMonastere),
+  }
 }
+/** Bras disponibles pour ce bâtiment : militaires pour une défense ; moines, nonnes et villageois pour le monastère. */
+export const disponibles = (m: MainOeuvre, b: Batiment) =>
+  estDefense(b) ? m.libresArmee : estMonastere(b) ? Math.max(0, m.libres) + m.libresReligieux : m.libres
 export function moOk(e: Etat, b: Batiment) {
   const m = mainOeuvre(e)
-  if (!m || !b.mo) return true
-  return (estDefense(b) ? m.libresArmee : m.libres) >= b.mo
+  return !m || !b.mo || disponibles(m, b) >= b.mo
 }
 /** Bâtiment → métier d'artisan qu'il demande */
 export function metierDe(r: Regles, id: string): string | null {
@@ -256,8 +308,10 @@ export function toutesRegles(e: Etat, r: Regles): GroupeJour[] {
   for (const k of GRADES) { const n = e.armee?.[k] || 0; nour += n * MILITAIRES[k].nourriture; boisson += n * MILITAIRES[k].boisson; or += n * MILITAIRES[k].or }
   const auto = (id: string, res: ResKey, n: number, libelle: string) => { if (n) out.push({ regle: { id, bat: '', res, sens: -1, mode: 'fixe', n, libelle }, nb: 1 }) }
   auto('armee_n', 'nourriture', nour, 'Armée (nourriture)')
-  auto('armee_b', 'biere', boisson, 'Armée (bière, ou vin s’il en manque)')
+  auto('armee_b', 'biere', boisson, 'Armée (bière, sinon vin ou spiritueux)')
   auto('armee_o', 'or', or, 'Solde des chevaliers')
+  // moines et nonnes mangent ce que fait leur cuisine (leurs repas ne sont pas comptés tant qu'elle n'existe pas)
+  if (cnt(e, 'cuisine_mon')) auto('religieux_r', 'repas', tousReligieux(e), 'Moines et nonnes')
   return out
 }
 
@@ -375,9 +429,12 @@ export function calculJour(e: Etat, r: Regles, jets: Record<string, number>): Ca
     }
   }
   if (e.villageois) delta.nourriture -= e.villageois
-  // l'armée boit du vin quand la bière manque
-  const manqueBiere = -((e.stocks.biere || 0) + delta.biere)
-  if (manqueBiere > 0 && lignes.some(l => l.regle.id === 'armee_b')) { delta.biere += manqueBiere; delta.vin -= manqueBiere }
+  // l'armée boit du vin quand la bière manque, puis des spiritueux ; s'il n'y a plus rien, le manque reste compté en bière
+  if (lignes.some(l => l.regle.id === 'armee_b')) for (const k of ['vin', 'spiritueux'] as const) {
+    const manque = -((e.stocks.biere || 0) + delta.biere)
+    const n = Math.min(Math.max(0, manque), Math.max(0, (e.stocks[k] || 0) + delta[k]))
+    delta.biere += n; delta[k] -= n
+  }
   return { delta, lignes, ignorees, pret: lignes.every(l => l.v != null) }
 }
 
@@ -385,7 +442,7 @@ export function calculJour(e: Etat, r: Regles, jets: Record<string, number>): Ca
 export function prixDe(e: Etat, r: Regles, k: ResKey): number | null {
   const p = r.prix?.[k]
   if (p !== undefined) return p
-  if (k === 'biere' || k === 'vin') return PRIX_QUALITE[(e.qualites?.[k] || 1) - 1]
+  if (estBoisson(k)) return PRIX_QUALITE[k][qualiteDe(e, k) - 1]
   return PRIX[k] ?? null
 }
 export const commerceOuvert = (e: Etat) => COMMERCE.some(id => cnt(e, id) > 0)

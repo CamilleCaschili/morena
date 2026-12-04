@@ -2,8 +2,8 @@
 import { ref, computed, watch } from 'vue'
 import { store, modifier, estMj } from '../logic/store'
 import { B, BI, CATS, EMPL, EMPL_CHOICES, RES, RL, GROUPES_RES, JAUGES, nomBat, type CatKey, type ResKey, type GroupeRes, type JaugeKey } from '../data/catalogue'
-import { METIERS, MILITAIRES, GRADES, PRIX, PRIX_QUALITE, REGLES_TABLEUR, EFFETS_TABLEUR, type Grade, type Boisson } from '../data/economie'
-import { cnt, normOrdre, decrireEffet, chantiers, dureeChantier, DUREE_CHANTIER, terminerChantiers, libelleChantier, batDuMetier, prixDe, nbTxt, arrondi, type Regle, type Effet } from '../logic/regles'
+import { METIERS, MILITAIRES, GRADES, PRIX, PRIX_QUALITE, DE_BOISSON, LISTE_BOISSONS, estBoisson, PAR_DORTOIR, REGLES_TABLEUR, EFFETS_TABLEUR, VERSION_TABLEUR, type Grade, type Boisson, type Religieux } from '../data/economie'
+import { cnt, nbReligieux, placesReligieux, normOrdre, decrireEffet, chantiers, dureeChantier, DUREE_CHANTIER, terminerChantiers, libelleChantier, batDuMetier, prixDe, nbTxt, arrondi, type Regle, type Effet } from '../logic/regles'
 import { MOIS, SAISONS, ORDRE_SAISONS, moisDe, anDe, cycleDe, dateDe, type Saison } from '../logic/calendrier'
 
 const v = computed(() => store.village!)
@@ -81,6 +81,14 @@ const setArmee = (g: Grade, s: string) => modifier(e => {
   ;(e.armee ||= {})[g] = n
   return [{ type: 'mj', texte: `${MILITAIRES[g].nom}s : ${o} → ${n}.` }]
 })
+/** vide : le dortoir est plein */
+const setReligieux = (k: Religieux, s: string) => modifier(e => {
+  const o = nbReligieux(e, k), n = nb(s)
+  ;(e.religieux ||= {})
+  if (n == null || n >= placesReligieux(e, k)) delete e.religieux[k]; else e.religieux[k] = n
+  const x = nbReligieux(e, k)
+  return x === o ? false : [{ type: 'mj', texte: `${k === 'moines' ? 'Moines' : 'Nonnes'} : ${o} → ${x}.` }]
+})
 const setJauge = (k: JaugeKey, s: string) => modifier(e => {
   const n = Math.round(Number(s) || 0), o = e.ajustJauges?.[k] || 0; if (n === o) return false
   ;(e.ajustJauges ||= {})[k] = n
@@ -89,7 +97,7 @@ const setJauge = (k: JaugeKey, s: string) => modifier(e => {
 const setQualite = (k: Boisson, s: string) => modifier(e => {
   const q = nb(s); (e.qualites ||= {})
   if (q) e.qualites[k] = Math.min(4, Math.max(1, q)); else delete e.qualites[k]
-  return [{ type: 'mj', texte: `Qualité ${k === 'biere' ? 'de la bière' : 'du vin'} : ${q ? 'niveau ' + e.qualites[k] : 'pas encore tirée'}.` }]
+  return [{ type: 'mj', texte: `Qualité ${DE_BOISSON[k]} : ${q ? 'niveau ' + e.qualites[k] : 'pas encore tirée'}.` }]
 })
 /** '' : retour au prix du tableur, '-' : pas d'échange */
 const setPrix = (k: ResKey, s: string) => modifier((e, r) => {
@@ -100,7 +108,7 @@ const setPrix = (k: ResKey, s: string) => modifier((e, r) => {
   const n = prixDe(e, r, k)
   return [{ type: 'mj', texte: `Prix ${RL[k].toLowerCase()} : ${o == null ? 'aucun' : nbTxt(o) + ' PO'} → ${n == null ? 'aucun' : nbTxt(n) + ' PO'}.` }]
 })
-const prixTableur = (k: ResKey) => k === 'biere' || k === 'vin' ? `selon la qualité (${PRIX_QUALITE.map(nbTxt).join(' / ')})` : PRIX[k] == null ? 'aucun' : nbTxt(PRIX[k]!) + ' PO'
+const prixTableur = (k: ResKey) => estBoisson(k) ? `selon la qualité (${PRIX_QUALITE[k].map(nbTxt).join(' / ')})` : PRIX[k] == null ? 'aucun' : nbTxt(PRIX[k]!) + ' PO'
 const setMetier = (m: string, id: string) => modifier((_e, r) => {
   const o = batDuMetier(r, m); if (o === id) return false
   if (id === METIERS[m].bat) { if (r.metiers) delete r.metiers[m] } else (r.metiers ||= {})[m] = id
@@ -112,6 +120,7 @@ const confirmerTableur = ref(false)
 const appliquerTableur = () => modifier((_e, r) => {
   r.regles = JSON.parse(JSON.stringify(REGLES_TABLEUR))
   r.effets = JSON.parse(JSON.stringify(EFFETS_TABLEUR))
+  r.versionTableur = VERSION_TABLEUR
   return [{ type: 'mj', texte: 'Production et effets remplacés par ceux du tableur du MJ.' }]
 }).then(() => { confirmerTableur.value = false })
 const setEmpl = (k: string, on: boolean) => modifier(e => { e.empl = (e.empl || []).filter(x => x !== k); if (on) e.empl.push(k); return [{ type: 'mj', texte: `Emplacement « ${EMPL[k as keyof typeof EMPL]} » ${on ? 'ajouté' : 'retiré'}.` }] })
@@ -180,13 +189,21 @@ const pas = (id: string, d: number) => modifier(e => {
         <label v-for="g in GRADES" :key="g" class="field">{{ MILITAIRES[g].nom }}s<input :id="'r-arm-' + g" type="number" min="0" :value="v.etat.armee?.[g] || 0" @change="setArmee(g, val($event))"></label>
       </div>
 
+      <template v-if="placesReligieux(v.etat, 'moines') + placesReligieux(v.etat, 'nonnes')">
+        <h4>Monastère</h4>
+        <div class="grille">
+          <label v-for="(l, k) in ({ moines: 'Moines', nonnes: 'Nonnes' } as Record<Religieux, string>)" :key="k" class="field">{{ l }} (sur {{ placesReligieux(v.etat, k) }} places)<input :id="'r-rel-' + k" type="number" min="0" :max="placesReligieux(v.etat, k)" :disabled="!placesReligieux(v.etat, k)" :value="nbReligieux(v.etat, k)" @change="setReligieux(k, val($event))"></label>
+        </div>
+        <p class="muted petit">Chaque dortoir loge {{ PAR_DORTOIR }} moines ou nonnes, qui arrivent dès qu’il est construit. Ils tiennent le monastère et mangent ce que fait leur cuisine (1 nourriture monastique chacun par mois) : ils ne comptent ni dans la main-d’œuvre ni dans la nourriture du village.</p>
+      </template>
+
       <h3>Jauges et boissons</h3>
       <p class="muted petit">Les jauges se calculent avec les bâtiments construits (chaque exemplaire compte). Ajoute ici les bonus ou malus des événements.</p>
       <div class="grille">
         <label v-for="(l, k) in JAUGES" :key="k" class="field">{{ l }} (ajustement)<input :id="'r-jg-' + k" type="number" :value="v.etat.ajustJauges?.[k] || 0" @change="setJauge(k as JaugeKey, val($event))"></label>
-        <label v-for="k in (['biere', 'vin'] as Boisson[])" :key="k" class="field">Qualité {{ k === 'biere' ? 'de la bière' : 'du vin' }} (1 à 4)<input :id="'r-q-' + k" type="number" min="1" max="4" placeholder="Pas tirée" :value="v.etat.qualites?.[k] ?? ''" @change="setQualite(k, val($event))"></label>
+        <label v-for="k in LISTE_BOISSONS" :key="k" class="field">Qualité {{ DE_BOISSON[k] }} (1 à 4)<input :id="'r-q-' + k" type="number" min="1" max="4" placeholder="Pas tirée" :value="v.etat.qualites?.[k] ?? ''" @change="setQualite(k, val($event))"></label>
       </div>
-      <p class="muted petit">La qualité se tire au d20 à la construction du premier brasseur ou vignoble (1-5 : 1, 6-10 : 2, 11-15 : 3, 16-20 : 4).</p>
+      <p class="muted petit">La qualité se tire au d20 à la construction du premier brasseur, du premier vignoble ou de la première distillerie (1-5 : 1, 6-10 : 2, 11-15 : 3, 16-20 : 4). Le chai ajoute un cran à la bière ou au vin, au choix dans l’onglet Économie.</p>
 
       <h3>Emplacements du village</h3>
       <div class="checks">

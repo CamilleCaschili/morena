@@ -91,6 +91,21 @@ export function caseDehors(c: P) {
   if (j === BANDE.jMin - 1 || j === BANDE.jMax + 1) return false
   return horsVallee(c) < -0.6 && !caseRiviere(c) && !caseRoute(c) && Math.hypot(i, j) < 26
 }
+
+/* ── Monastère : le coin sud-est choisi par le MJ, entre la rivière et la montagne ── */
+/** enceinte de l'abbaye (première et dernière cases, comprises) ; la porterie s'ouvre à l'ouest, vers le village */
+export const ABBAYE = { i0: 3, i1: 9, j0: 7, j1: 14 }
+/** derrière la porterie : le parvis, devant l'église ; on n'y construit pas */
+export const PARVIS: P[] = [[3, 9], [4, 9]]
+/** replat au pied de la montagne, à l'écart du monastère */
+export const CASE_ERMITAGE: P = [14, 12]
+export const dansAbbaye = ([i, j]: P) => i >= ABBAYE.i0 && i <= ABBAYE.i1 && j >= ABBAYE.j0 && j <= ABBAYE.j1
+const domaine = ([i, j]: P) => i >= ABBAYE.i0 && i <= 12 && j >= ABBAYE.j0 && j <= 17
+/** case du domaine du monastère : l'enceinte et ses terres */
+export const caseMonastere = (c: P) => domaine(c) && caseDehors(c) && !PARVIS.some(p => p[0] === c[0] && p[1] === c[1])
+/** case gardée pour le monastère : son domaine, son parvis et le chemin qui y mène le long de la rivière */
+export const caseGardee = ([i, j]: P) => domaine([i, j]) || (i === 2 && j >= 7 && j <= 10)
+
 /* ── Montagnes autour de la vallée ── */
 /** agrandissement de toute la carte (bâtiments compris, qui eux gardent leur taille) : de l'air entre les bâtiments */
 export const ESPACEMENT = 1.35

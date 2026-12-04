@@ -25,7 +25,7 @@ export const MARCHANDISES: Marchandise[] = [
   { nom: 'Fer à cheval', unite: '1 unité', prix: 0.5 },
   { nom: 'Fromage', unite: '1 meule', prix: 1.5, ancien: true },
   { nom: 'Fruits', unite: '1 panier', prix: 0.5 },
-  { nom: 'Herbes médicinales', unite: '1 bouquet', prix: 2 },
+  { nom: 'Herbes médicinales', unite: '1 bouquet', prix: 2, res: 'herbes' },
   { nom: 'Houblon', unite: '1 sac', prix: 0.5 },
   { nom: "Lingot d'acier", unite: '1 lingot', prix: 15, res: 'acier' },
   { nom: "Lingot d'argent", unite: '1 lingot', prix: 25 },
@@ -70,10 +70,21 @@ export const PRIX: Partial<Record<ResKey, number>> = Object.fromEntries(MARCHAND
 /** Bâtiments qui ouvrent le commerce avec l'extérieur */
 export const COMMERCE = ['comptoir', 'grand_marche', 'port', 'route_com']
 
-/* ── Bière et vin : la qualité (1 à 4) se tire au d20 à la construction et fixe le prix de vente ── */
-export const BOISSONS = { brasseur: 'biere', vignoble: 'vin' } as const
-export type Boisson = 'biere' | 'vin'
-export const PRIX_QUALITE = [0.1, 0.2, 0.5, 1]           // 1 PA, 2 PA, 5 PA, 1 PO
+/* ── Bière, vin et spiritueux : la qualité (1 à 4) se tire au d20 à la construction et fixe le prix de vente ── */
+export type Boisson = 'biere' | 'vin' | 'spiritueux'
+/** bâtiment qui fait chaque boisson */
+export const BOISSONS: Record<string, Boisson> = { brasseur: 'biere', vignoble: 'vin', distillerie: 'spiritueux' }
+export const PRIX_QUALITE: Record<Boisson, number[]> = {
+  biere: [0.1, 0.2, 0.5, 1],                             // 1 PA, 2 PA, 5 PA, 1 PO
+  vin: [0.1, 0.2, 0.5, 1],
+  spiritueux: [0.5, 1, 2, 5],                            // 5 PA, 1 PO, 2 PO, 5 PO
+}
+/** « de la bière », « du vin »… (textes du journal et des règles) */
+export const DE_BOISSON: Record<Boisson, string> = { biere: 'de la bière', vin: 'du vin', spiritueux: 'des spiritueux' }
+export const LISTE_BOISSONS = Object.keys(DE_BOISSON) as Boisson[]
+export const estBoisson = (k: string): k is Boisson => k in DE_BOISSON
+/** ce que le chai fait vieillir : un cran de qualité en plus, une seule boisson à la fois */
+export const BOISSONS_CHAI: Boisson[] = ['biere', 'vin']
 export const qualiteDuJet = (d20: number) => Math.min(4, Math.max(1, Math.ceil(d20 / 5)))
 
 /* ── Fabrication (dans les bâtiments, immédiate) ── */
@@ -89,6 +100,13 @@ export const RECETTES: Recette[] = [
   { id: 'armure_cuir', nom: 'Armure en cuir', bat: ['tannerie'], entrees: { cuir: 3 }, sorties: { armure_cuir: 1 }, note: 'Coût supposé, absent du tableur' },
   { id: 'armure_fer', nom: 'Armure en fer', bat: ['armurerie'], entrees: { metal: 3, cuir: 1 }, sorties: { armure_fer: 1 }, note: 'Coût supposé, absent du tableur' },
   { id: 'armure_acier', nom: 'Armure en acier', bat: ['armurerie'], entrees: { acier: 3, cuir: 1 }, sorties: { armure_acier: 1 }, note: 'Coût supposé, absent du tableur' },
+  // la cuisine monastique : un alcool au choix
+  { id: 'repas_biere', nom: 'Repas des moines, à la bière', bat: ['cuisine_mon'], entrees: { navet: 1, chou: 1, biere: 1 }, sorties: { repas: 2 } },
+  { id: 'repas_vin', nom: 'Repas des moines, au vin', bat: ['cuisine_mon'], entrees: { navet: 1, chou: 1, vin: 1 }, sorties: { repas: 2 } },
+  { id: 'repas_spiritueux', nom: 'Repas des moines, aux spiritueux', bat: ['cuisine_mon'], entrees: { navet: 1, chou: 1, spiritueux: 1 }, sorties: { repas: 2 } },
+  // le surplus des champs du monastère peut nourrir le village
+  { id: 'don_chou', nom: 'Choux pour le village', bat: ['champ_chou'], entrees: { chou: 1 }, sorties: { nourriture: 1 }, note: 'Le surplus des moines' },
+  { id: 'don_navet', nom: 'Navets pour le village', bat: ['champ_navet'], entrees: { navet: 1 }, sorties: { nourriture: 1 }, note: 'Le surplus des moines' },
 ]
 
 /* ── Recrutement ── */
@@ -117,6 +135,11 @@ export const MILITAIRES: Record<Grade, { nom: string; equipement: Partial<Record
   chevalier: { nom: 'Chevalier', equipement: { arme_acier: 1, armure_acier: 1 }, nourriture: 3, boisson: 1, or: 2 },
 }
 export const GRADES = Object.keys(MILITAIRES) as Grade[]
+
+/* ── Monastère : moines et nonnes logés dans leurs dortoirs ── */
+export type Religieux = 'moines' | 'nonnes'
+export const DORTOIRS: Record<Religieux, string> = { moines: 'dortoir_moines', nonnes: 'dortoir_nonnes' }
+export const PAR_DORTOIR = 12
 
 /* ── Naissances : tous les 2 mois, 1d10 % de la population ── */
 export const NAISSANCE_TOUS = 2, DE_NAISSANCE = 10
@@ -160,7 +183,19 @@ export const REGLES_TABLEUR: Regle[] = [
   p('t_charbonniere', 'charbonniere', 'charbon', 1, 100),
   p('t_mine_fer', 'mine_fer', 'fer', 1, 100),
   p('t_tissage', 'tissage', 'tissu', 20),
+  p('t_ferme_baies', 'ferme_baies', 'nourriture', 1, 20),
+  p('t_ferme_herbes', 'ferme_herbes', 'herbes', 1, 20),
+  p('t_champ_chou', 'champ_chou', 'chou', 1, 20, 1, true),
+  p('t_champ_navet', 'champ_navet', 'navet', 1, 20),
+  p('t_refectoire', 'refectoire', 'nourriture', 1, 20),
+  p('t_distillerie', 'distillerie', 'spiritueux', 1, 10),
 ]
+/** version du tableur ; les règles d'un village plus ancien sont complétées à la lecture (voir completerRegles) */
+export const VERSION_TABLEUR = 2
+/** règles ajoutées par chaque version (2 : le monastère) */
+export const AJOUTS_TABLEUR: Record<number, string[]> = {
+  2: ['t_ferme_baies', 't_ferme_herbes', 't_champ_chou', 't_champ_navet', 't_refectoire', 't_distillerie'],
+}
 export const EFFETS_TABLEUR: Effet[] = [
   { id: 't_scierie', bat: 'scierie', type: 'cout', sens: -1, val: 10, unit: 'palier', res: 'bois', cible: 'tous', note: '' },
   { id: 't_maconnerie', bat: 'maconnerie', type: 'cout', sens: -1, val: 10, unit: 'palier', res: 'pierre', cible: 'tous', note: '' },

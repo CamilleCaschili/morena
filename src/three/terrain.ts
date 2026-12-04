@@ -68,6 +68,68 @@ export function fusionLignes(lignes: Lignes) {
   }
   return out
 }
+/**
+ * Rues qui ne touchent pas le reste du réseau (une case isolée a son carré de rues à elle) :
+ * on les relie par le plus court chemin le long des bords des cases, en évitant les virages et la rivière.
+ * rues : arêtes du quadrillage (« ha,b » : du coin (a, b) vers (a+1, b) ; « va,b » : vers (a, b+1)), modifié sur place ;
+ * principal : un coin du réseau principal ; interdites : arêtes qui traversent un bâtiment ; permis : coins où l'on peut passer.
+ */
+export function relierIlots(rues: Set<string>, principal: string, interdites: Set<string>, permis: (a: number, b: number) => boolean) {
+  const cle = (a: number, b: number) => a + ',' + b
+  const voisins = (k: string): [string, string][] => {
+    const [a, b] = k.split(',').map(Number)
+    return [[cle(a + 1, b), `h${a},${b}`], [cle(a - 1, b), `h${a - 1},${b}`], [cle(a, b + 1), `v${a},${b}`], [cle(a, b - 1), `v${a},${b - 1}`]]
+  }
+  const noeuds = () => {
+    const n = new Set<string>()
+    for (const e of rues) { const [a, b] = e.slice(1).split(',').map(Number); n.add(cle(a, b)); n.add(e[0] === 'h' ? cle(a + 1, b) : cle(a, b + 1)) }
+    return n
+  }
+  // composantes connexes du réseau
+  const composantes = () => {
+    const tous = noeuds(), vu = new Map<string, number>()
+    let c = 0
+    for (const n of tous) {
+      if (vu.has(n)) continue
+      const pile = [n]; vu.set(n, c)
+      while (pile.length) { const m = pile.pop()!; for (const [v, e] of voisins(m)) if (rues.has(e) && !vu.has(v)) { vu.set(v, c); pile.push(v) } }
+      c++
+    }
+    return vu
+  }
+  for (let tour = 0; tour < 30; tour++) {
+    const comp = composantes(), cp = comp.get(principal)
+    const isole = [...comp.entries()].find(([, c]) => c !== cp)
+    if (!isole) return
+    const cible = isole[1]
+    // Dijkstra depuis tous les nœuds de l'îlot ; état : nœud et direction d'arrivée ; un virage coûte un peu
+    type Etat = { n: string; d: number; cout: number; prec: Etat | null; e: string | null }
+    const meilleur = new Map<string, number>(), file: Etat[] = []
+    for (const [n, c] of comp) if (c === cible) file.push({ n, d: -1, cout: 0, prec: null, e: null })
+    let fin: Etat | null = null
+    while (file.length) {
+      let i = 0
+      for (let k = 1; k < file.length; k++) if (file[k].cout < file[i].cout) i = k
+      const x = file.splice(i, 1)[0]
+      if (comp.get(x.n) === cp) { fin = x; break }
+      const k = x.n + '|' + x.d
+      if ((meilleur.get(k) ?? Infinity) <= x.cout && x.prec) continue
+      meilleur.set(k, x.cout)
+      voisins(x.n).forEach(([v, e], d) => {
+        const [a, b] = v.split(',').map(Number)
+        if (!permis(a, b) || interdites.has(e)) return
+        // arête déjà pavée : gratuite ; sinon une case, plus un virage, plus la rivière à franchir
+        const [ea, eb] = e.slice(1).split(',').map(Number)
+        const mx = (ea - 0.5 + (e[0] === 'h' ? 0.5 : 0)) * S, mz = (eb - 0.5 + (e[0] === 'v' ? 0.5 : 0)) * S
+        const cout = x.cout + (rues.has(e) ? 0.05 : 1 + (x.d >= 0 && x.d !== d ? 0.7 : 0) + (distRiviereLisse(mx, mz) < S * 0.3 ? 3 : 0))
+        if ((meilleur.get(v + '|' + d) ?? Infinity) > cout) file.push({ n: v, d, cout, prec: x, e })
+      })
+    }
+    if (!fin) return
+    for (let x: Etat | null = fin; x; x = x.prec) if (x.e) rues.add(x.e)
+  }
+}
+
 /** bande au sol le long d'une ligne brisée (routes de terre, eau) */
 /** relief : la bande suit le sol (chemins au pied des montagnes) au lieu de rester à plat */
 export function ruban(pts: [number, number][], largeur: number, mat: THREE.Material, y: number, relief = false) {
@@ -76,7 +138,7 @@ export function ruban(pts: [number, number][], largeur: number, mat: THREE.Mater
     // morceaux courts pour épouser les pentes
     const fin: [number, number][] = [pts[0]]
     for (let i = 1; i < pts.length; i++) {
-      const [ax, az] = pts[i - 1], [bx, bz] = pts[i], n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / 1.2))
+      const [ax, az] = pts[i - 1], [bx, bz] = pts[i], n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / 0.9))
       for (let k = 1; k <= n; k++) fin.push([ax + (bx - ax) * k / n, az + (bz - az) * k / n])
     }
     pts = fin
@@ -144,13 +206,12 @@ export function hauteurSol(x: number, z: number, d = horsVallee([x / S, z / S]))
 }
 /** maillage du sol dessiné par la scène : côté et nombre de carreaux */
 export const TAILLE_SOL = 1400 * ESPACEMENT, CARREAUX_SOL = 220
-/** hauteur du sol tel qu'il est dessiné (interpolé entre les sommets du maillage), un peu au-dessus par sécurité */
+/** hauteur du sol tel qu'il est dessiné (deux triangles par carreau), un peu au-dessus par sécurité */
 export function solMaillage(x: number, z: number) {
   const c = TAILLE_SOL / CARREAUX_SOL, i = Math.floor((x + TAILLE_SOL / 2) / c), j = Math.floor((z + TAILLE_SOL / 2) / c)
   const x0 = -TAILLE_SOL / 2 + i * c, z0 = -TAILLE_SOL / 2 + j * c, u = (x - x0) / c, v = (z - z0) / c
   const h00 = hauteurSol(x0, z0), h10 = hauteurSol(x0 + c, z0), h01 = hauteurSol(x0, z0 + c), h11 = hauteurSol(x0 + c, z0 + c)
-  const bilin = h00 * (1 - u) * (1 - v) + h10 * u * (1 - v) + h01 * (1 - u) * v + h11 * u * v
-  return Math.max(bilin, hauteurSol(x, z)) + 0.04
+  return (u + v <= 1 ? h00 + u * (h10 - h00) + v * (h01 - h00) : h11 + (1 - u) * (h01 - h11) + (1 - v) * (h10 - h11)) + 0.04
 }
 /** direction (unitaire) qui descend vers le fond de la vallée, en x, z */
 export function versVallee(x: number, z: number): [number, number] {

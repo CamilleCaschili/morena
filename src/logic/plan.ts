@@ -8,10 +8,11 @@
  * Le cœur (maisons, ateliers, commerces) occupe les rangées entre les deux palissades, autour de la place ;
  * la production a chacune son coin : vignes au vignoble, cultures et bêtes aux champs du sud-ouest,
  * mines et carrières creusées dans la montagne, bois et pierre au nord.
+ * Le monastère a son domaine au sud-est, dessiné comme une vraie abbaye (voir ABBATIAL).
  * La place choisie par les joueurs est gardée dans l'état du village (places, ou chantier.place).
  */
 import { BI, type Shape } from '../data/catalogue'
-import { caseCoeur, caseDehors, caseVignoble, casePiedMont, caseRiviere, horsVallee, PALISSADES, SITES, type P } from './carte'
+import { caseCoeur, caseDehors, caseVignoble, casePiedMont, caseRiviere, caseMonastere, caseGardee, dansAbbaye, CASE_ERMITAGE, horsVallee, PALISSADES, SITES, type P } from './carte'
 
 export type Case = [number, number]
 /** place enregistrée : case du bâtiment (coin nord-ouest de son bloc) et, en 3e, 1 s'il est tourné d'un quart de tour */
@@ -23,7 +24,8 @@ const FORMES_EXT: Shape[] = ['champ', 'verger', 'vigne', 'ruches', 'camp', 'mine
 const IDS_EXT = ['elevage', 'elevage_ext', 'silos', 'moulin_vent', 'moulin_eau', 'charbonniere', 'scierie', 'scierie_ind', 'tannerie']
 
 export const dansEnceinte = (id: string) => !!BI[id] && ENCEINTE.includes(BI[id].shape)
-export const exterieur = (id: string) => { const b = BI[id]; return !!b && (FORMES_EXT.includes(b.shape) || IDS_EXT.includes(b.id)) }
+export const monastique = (id: string) => BI[id]?.cat === 'monastere'
+export const exterieur = (id: string) => { const b = BI[id]; return !!b && (monastique(id) || FORMES_EXT.includes(b.shape) || IDS_EXT.includes(b.id)) }
 /** mines et carrières : creusées dans la montagne, au pied des pentes */
 export const dansLaRoche = (id: string) => BI[id]?.shape === 'mine' || BI[id]?.shape === 'carriere'
 /** pas de place sur le plan : l'enceinte (des lignes d'une montagne à l'autre) et les routes (ce sont les rues elles-mêmes) */
@@ -85,14 +87,41 @@ function attrait(id: string, res?: string): { p: P; vigne?: boolean } {
   if (id === 'elevage' || id === 'elevage_ext') return { p: [-7, 12] }
   if (s === 'champ' || id === 'silos' || id === 'moulin_vent') return { p: [-3.5, 9.5] }
   if (s === 'ruches') return { p: [-8, 7.5] }
-  if (id === 'moulin_eau') return { p: [2.6, 9] }
-  if (id === 'tannerie') return { p: [5, 8.5] }
+  if (id === 'moulin_eau') return { p: [2, 11.5] }
+  if (id === 'tannerie') return { p: [0, 14] }
   if (s === 'mine') return { p: SITES[id === 'mine_fer' ? 'fer' : id === 'mine_precieuse' ? 'minerai_or' : res ?? ''] ?? [-8.5, -9] }
   if (s === 'carriere') return { p: [-8.5, -8] }
   if (id === 'chasseurs' || id === 'trappeurs') return { p: [6, -9] }
   if (s === 'camp' || ['charbonniere', 'scierie', 'scierie_ind'].includes(id)) return { p: [-5, -12] }
   return { p: [-4, 10] }
 }
+
+/* ── Plan de l'abbaye ──
+ * Comme une vraie abbaye : l'église regarde l'ouest, le cloître s'appuie sur son flanc sud, avec autour le dortoir des
+ * moines, le réfectoire, la cuisine et le chai ; les nonnes, le scriptorium et la trésorerie sont au nord de l'église.
+ * L'hospice et la chapelle bordent le parvis, derrière la porterie. Les terres sont hors des murs, l'ermitage à l'écart.
+ *        3   4   5   6   7   8   9 | 10  11  12
+ *   7  hospice   nonnes  script. tré. | enclos
+ *   8  hospice   église               | enclos
+ *   9  parvis    église               | enclos
+ *  10  chapelle  église               | baies
+ *  11  chapelle  cloître dor. herbes  | baies              ermitage (14, 12)
+ *  12  chapelle  cloître dor. herbes  |
+ *  13  chai      réfect. cui. distil. |
+ *  14  chai      réfect. cui. distil. |
+ *  15  grange    choux       navets
+ */
+const ABBATIAL: Record<string, { c: Case; o: number }> = {
+  hospice: { c: [3, 7], o: 0 }, dortoir_nonnes: { c: [5, 7], o: 1 }, scriptorium: { c: [7, 7], o: 1 }, tresorerie: { c: [9, 7], o: 0 },
+  abbatiale: { c: [5, 8], o: 1 }, chapelle_mon: { c: [3, 10], o: 0 },
+  cloitre: { c: [5, 11], o: 0 }, dortoir_moines: { c: [7, 11], o: 0 }, ferme_herbes: { c: [8, 11], o: 0 },
+  chai: { c: [3, 13], o: 0 }, refectoire: { c: [5, 13], o: 0 }, cuisine_mon: { c: [7, 13], o: 0 }, distillerie: { c: [8, 13], o: 0 },
+  enclos_mon: { c: [10, 7], o: 0 }, ferme_baies: { c: [10, 10], o: 0 },
+  grange_mon: { c: [3, 15], o: 0 }, champ_chou: { c: [5, 15], o: 0 }, champ_navet: { c: [8, 15], o: 0 },
+  ermitage: { c: CASE_ERMITAGE, o: 0 },
+}
+/** milieu du parvis : les bâtiments du monastère lui tournent leur façade */
+const MILIEU_PARVIS: P = [4.2, 9]
 
 /* ── Zones de la carte ── */
 const ZONE: Case[] = []
@@ -108,10 +137,16 @@ const PIED_S = new Set(PIED.map(cleCase))
 /** case hors des murs pour un bâtiment du cœur qui n'y trouve plus de place */
 const DEHORS_LIBRE = DEHORS.filter(c => !VIGNE_S.has(cleCase(c))).sort((a, b) => Math.hypot(...a) - Math.hypot(...b))
 const DEHORS_LIBRE_S = new Set(DEHORS_LIBRE.map(cleCase))
+/** domaine du monastère ; les autres bâtiments ne s'y installent plus (ceux qui y sont déjà y restent) */
+const MONASTERE: Case[] = [...ZONE.filter(c => caseMonastere(c)), CASE_ERMITAGE]
+const MONASTERE_S = new Set(MONASTERE.map(cleCase))
+const GARDEE_S = new Set(ZONE.filter(c => caseGardee(c)).map(cleCase))
+const estPente = (c: Case) => c[0] === CASE_ERMITAGE[0] && c[1] === CASE_ERMITAGE[1]
 
 /** La carte permet-elle ce bâtiment sur cette case ? (pour une mine ou une carrière : la case de son entrée) */
 export function casePermise(id: string, c: Case) {
   const k = cleCase(c)
+  if (monastique(id)) return MONASTERE_S.has(k) && (id === 'ermitage' || !estPente(c))
   if (dansLaRoche(id)) return PIED_S.has(k)
   if (exterieur(id)) return DEHORS_S.has(k) && (!VIGNE_S.has(k) || attrait(id).vigne === true)
   return COEUR.has(k)
@@ -145,12 +180,19 @@ interface Regle {
   /** entrées des autres mines et carrières : on garde une case d'écart */
   roche: Case[]
 }
-const regleDe = (id: string, roche: Case[] = []): Regle => ({
-  // (une mine sans place au pied des montagnes a pu être mise sur un terrain ordinaire : sa place reste valable)
-  permise: dansLaRoche(id) ? c => PIED_S.has(cleCase(c)) || DEHORS_LIBRE_S.has(cleCase(c)) : c => casePermise(id, c),
-  rues: !exterieur(id), roche,
-})
-const regleDehors: Regle = { permise: c => DEHORS_LIBRE_S.has(cleCase(c)), rues: false, roche: [] }
+/** nouveau : place à trouver (le domaine du monastère est gardé pour lui) ; sinon, place déjà enregistrée à vérifier */
+function regleDe(id: string, roche: Case[] = [], nouveau = false): Regle {
+  // (une mine sans place au pied des montagnes, ou un bâtiment du monastère sans place dans son domaine,
+  // a pu être mis sur un terrain ordinaire : sa place reste valable)
+  const ailleurs = !nouveau && (dansLaRoche(id) || monastique(id))
+  return {
+    permise: c => (casePermise(id, c) && !(nouveau && !monastique(id) && GARDEE_S.has(cleCase(c)))) || (ailleurs && DEHORS_LIBRE_S.has(cleCase(c))),
+    rues: !exterieur(id), roche,
+  }
+}
+const regleDehors: Regle = { permise: c => DEHORS_LIBRE_S.has(cleCase(c)) && !GARDEE_S.has(cleCase(c)), rues: false, roche: [] }
+/** bâtiment du cœur déjà installé hors des murs, faute de place : il y reste */
+const regleInstalle: Regle = { permise: c => DEHORS_LIBRE_S.has(cleCase(c)), rues: false, roche: [] }
 
 /** cases que prendrait le bâtiment id placé en c (orientation o), ou null si la carte ou les voisins ne le permettent pas */
 function essai(contenu: Contenu, id: string, c: Case, o: number, r: Regle): Case[] | null {
@@ -163,10 +205,12 @@ function essai(contenu: Contenu, id: string, c: Case, o: number, r: Regle): Case
   }
   if (e.genre !== 'bloc') {
     const x = contenu.get(cleCase(c))
-    return !x || (x.g === e.genre && x.n < CAP[e.genre]) ? [c] : null
+    return !x || (x.g === e.genre && x.n < CAP[e.genre] && !estPente(c)) ? [c] : null
   }
   const cs = rectangle(c, etendue(e, o))
   if (cs.some(x => contenu.has(cleCase(x)) || !r.permise(x))) return null
+  // un bâtiment du monastère est dans l'enceinte de l'abbaye ou dehors, pas à cheval sur le mur
+  if (monastique(id) && cs.some(x => dansAbbaye(x) !== dansAbbaye(c))) return null
   return r.rues && coupeRue(cs) ? null : cs
 }
 const orientations = (id: string) => {
@@ -190,6 +234,18 @@ function chercher(contenu: Contenu, id: string, candidats: Case[], vise: P, r: R
   return best
 }
 
+/**
+ * Place d'un bâtiment du monastère : la sienne sur le plan de l'abbaye, ou la plus proche dans le domaine
+ * si elle est prise (deuxième dortoir…), de préférence sans occuper celle d'un bâtiment qui n'est pas encore posé.
+ */
+function placeAbbaye(contenu: Contenu, id: string, poses: Set<string>): { c: Case; o: number } | null {
+  const a = ABBATIAL[id], r = regleDe(id, [], true), e = empriseDe(id)!
+  if (a && essai(contenu, id, a.c, a.o, r)) return a
+  const prevues = new Set(Object.entries(ABBATIAL).filter(([k]) => !poses.has(k)).flatMap(([k, x]) => casesDe({ id: k, ...x }).map(cleCase)))
+  const vise = a ? centre(rectangle(a.c, etendue(e, a.o))) : MILIEU_PARVIS
+  return chercher(contenu, id, MONASTERE, vise, r, cs => 30 * cs.filter(c => prevues.has(cleCase(c))).length)
+}
+
 function prendre(contenu: Contenu, x: Cible, c: Case, o: number) {
   const e = empriseDe(x.id)!
   x.c = c; x.o = orientations(x.id).includes(o) ? o : 0; x.coeur = COEUR.has(cleCase(c))
@@ -211,7 +267,8 @@ export function calculerPlan(ordre: string[], places: Record<string, Place> = {}
   const roche = () => [...bat, ...ch].filter(x => x.c && dansLaRoche(x.id)).map(x => x.c!)
   // 1. places choisies, si la carte les permet toujours
   const ranger = (x: Cible, p?: Place, res?: string) => {
-    if (p && essai(contenu, x.id, [p[0], p[1]], p[2] ?? 0, regleDe(x.id, roche()))) prendre(contenu, x, [p[0], p[1]], p[2] ?? 0)
+    const valable = (r: Regle) => !!p && !!essai(contenu, x.id, [p[0], p[1]], p[2] ?? 0, r)
+    if (p && (valable(regleDe(x.id, roche())) || (!exterieur(x.id) && valable(regleInstalle)))) prendre(contenu, x, [p[0], p[1]], p[2] ?? 0)
     else if (exterieur(x.id)) prod.push({ x, res })
     else coeur.push(x)
   }
@@ -245,7 +302,8 @@ export function calculerPlan(ordre: string[], places: Record<string, Place> = {}
   for (const { x, res } of prod) {
     const a = attrait(x.id, res)
     const vigne = a.vigne ? (cs: Case[]) => -20 * cs.filter(c => VIGNE_S.has(cleCase(c))).length / cs.length : undefined
-    let p = chercher(contenu, x.id, dansLaRoche(x.id) ? PIED : DEHORS, a.p, regleDe(x.id, roche()), vigne)
+    let p = monastique(x.id) ? placeAbbaye(contenu, x.id, new Set([...bat, ...ch].filter(y => y.c).map(y => y.id)))
+      : chercher(contenu, x.id, dansLaRoche(x.id) ? PIED : DEHORS, a.p, regleDe(x.id, roche(), true), vigne)
     // plus de place dans son coin (pied des montagnes, vignoble…) : un terrain ordinaire hors des murs
     if (!p) p = chercher(contenu, x.id, DEHORS_LIBRE, a.p, regleDehors)
     if (p) prendre(contenu, x, p.c, p.o)
@@ -271,8 +329,8 @@ export function placesLibres(p: Plan, id: string, sans?: Reperee): Option[] {
     if (y.g === 'bloc' || y.n <= 1) contenu.delete(k); else y.n--
   }
   const roche = [...p.bat, ...p.chantiers].filter(x => x !== moi && x.c && dansLaRoche(x.id)).map(x => x.c!)
-  const r = regleDe(id, roche), out: Option[] = []
-  for (const c of dansLaRoche(id) ? PIED : exterieur(id) ? DEHORS : SPIRALE) for (const o of orientations(id)) {
+  const r = regleDe(id, roche, true), out: Option[] = []
+  for (const c of monastique(id) ? MONASTERE : dansLaRoche(id) ? PIED : exterieur(id) ? DEHORS : SPIRALE) for (const o of orientations(id)) {
     const cs = essai(contenu, id, c, o, r)
     if (cs) out.push({ c, o, cases: cs })
   }
@@ -309,7 +367,7 @@ export interface Terrain {
   /** côtés bordés par une rue pavée : ouest, est, nord, sud */
   rues: [boolean, boolean, boolean, boolean]
 }
-/** parmi les orientations permises, celle dont la façade regarde le mieux vers la place du village (0, 0) */
+/** parmi les orientations permises, celle dont la façade regarde le mieux vers la place du village : (cx, cz) depuis elle */
 function versPlace(cx: number, cz: number, choix: number[]) {
   let best = choix[0], d = -Infinity
   for (const t of choix) { const v = -Math.sin(t) * cx - Math.cos(t) * cz; if (v > d + 1e-9) { d = v; best = t } }
@@ -321,9 +379,12 @@ export function terrainDe(x: { id: string; c: Case; o: number; s: number; coeur:
     const cs = casesDe(x)
     const x0 = Math.min(...cs.map(c => c[0])) - 0.5, x1 = Math.max(...cs.map(c => c[0])) + 0.5
     const z0 = Math.min(...cs.map(c => c[1])) - 0.5, z1 = Math.max(...cs.map(c => c[1])) + 0.5
-    const theta = versPlace((x0 + x1) / 2, (z0 + z1) / 2, x.o ? [Math.PI / 2, -Math.PI / 2] : [0, Math.PI])
+    const [vx, vz] = monastique(x.id) ? MILIEU_PARVIS : [0, 0]
+    const theta = versPlace((x0 + x1) / 2 - vx, (z0 + z1) / 2 - vz, x.o ? [Math.PI / 2, -Math.PI / 2] : [0, Math.PI])
     return { x0, x1, z0, z1, theta, rues: [r, r, r, r] }
   }
+  // l'ermitage, sur sa terrasse au bas de la pente, regarde la vallée
+  if (estPente(x.c)) return { x0: i - 0.55, x1: i - 0.05, z0: j - 0.5, z1: j, theta: -Math.PI / 2, rues: [false, false, false, false] }
   if (e.genre === 'quart') {
     // la maison regarde la rue d'un des deux côtés extérieurs de son quart, celui qui est le plus tourné vers la place
     const sx = x.s % 2 ? 1 : -1, sz = x.s < 2 ? -1 : 1
