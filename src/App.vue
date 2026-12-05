@@ -2,7 +2,7 @@
 import { ref, computed, onMounted, watch } from 'vue'
 import { store, demarrer, moi, deconnexion, changerPseudo, changerSkin, exporter, demo } from './logic/store'
 import { SKINS } from './three/perso'
-import { prevision, fmt, chantiers, desTxt, nbTxt, jauges } from './logic/regles'
+import { prevision, detailProduction, fmt, chantiers, desTxt, nbTxt, jauges } from './logic/regles'
 import { MOIS, moisDe, anDe, saisonDe, SAISONS } from './logic/calendrier'
 import { RES, JAUGES, type JaugeKey } from './data/catalogue'
 import Connexion from './components/Connexion.vue'
@@ -44,9 +44,17 @@ const stocks = computed(() => {
     if (d) parts.push({ t: '+' + d, c: 'p' })
     if (f.undef) parts.push({ t: '?', c: 'm' })
     const n = v.value!.etat.stocks[r.k] || 0
-    return { k: r.k, l: r.l, v: nbTxt(n), parts, voir: r.g === 'base' || n !== 0 || parts.length > 0 }
+    // infobulle : d'où vient chaque morceau de la prévision
+    const info = parts.length ? [
+      'Prévision pour le mois suivant :',
+      ...(detail.value[r.k] ?? []).map(l => '• ' + l),
+      ...(d ? ['Les dés sont lancés au passage du mois.'] : []),
+      ...(f.undef ? ['? : une quantité est à préciser dans l’onglet Règles ; elle n’est pas comptée.'] : []),
+    ].join('\n') : undefined
+    return { k: r.k, l: r.l, v: nbTxt(n), parts, info, voir: r.g === 'base' || n !== 0 || parts.length > 0 }
   }).filter(s => s.voir)
 })
+const detail = computed(() => v.value ? detailProduction(v.value.etat, v.value.regles) : {})
 const jg = computed(() => v.value ? jauges(v.value.etat) : null)
 
 function ouvrirMenu() { nouveauPseudo.value = moi()?.pseudo ?? ''; menu.value = !menu.value }
@@ -103,7 +111,7 @@ function telecharger() {
           <div v-for="s in stocks" :key="s.k" class="stock">
             <span class="l">{{ s.l }}</span>
             <span class="v num">{{ s.v }}</span>
-            <span class="d num"><template v-if="s.parts.length"><span v-for="(p, i) in s.parts" :key="i" :class="p.c">{{ p.t }} </span>/ mois</template>&nbsp;</span>
+            <span class="d num" :title="s.info"><template v-if="s.parts.length"><span v-for="(p, i) in s.parts" :key="i" :class="p.c">{{ p.t }} </span>/ mois</template>&nbsp;</span>
           </div>
         </div>
         <nav class="onglets" role="tablist">
@@ -159,6 +167,7 @@ h1 { font-family: var(--f-display); font-weight: 400; font-size: 2rem; line-heig
 .stock .l { font-size: .72rem; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); font-weight: 700 }
 .stock .v { font-size: 1.25rem; font-weight: 800; line-height: 1.1 }
 .stock .d { font-size: .78rem; color: var(--muted); white-space: nowrap }
+.stock .d[title] { cursor: help }
 .onglets { display: flex; gap: 2px; margin-top: 12px; overflow-x: auto }
 .onglets button { border: 0; background: transparent; padding: 8px 14px; border-radius: 8px 8px 0 0; font-weight: 700; color: var(--muted); border-bottom: 3px solid transparent; white-space: nowrap }
 .onglets button[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--accent) }

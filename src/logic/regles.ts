@@ -336,6 +336,18 @@ export function prevision(e: Etat, r: Regles, cycle = e.jour): Record<ResKey, Pr
   return f
 }
 
+/** D'où vient la prévision de chaque ressource : une ligne par bâtiment ou par consommation
+ * (« Ferme d'élevage : +1d100 », « Auberge : à préciser », « Champs cultivés : +1d100 (à l'arrêt en hiver) »). */
+export function detailProduction(e: Etat, r: Regles): Partial<Record<ResKey, string[]>> {
+  const out: Partial<Record<ResKey, string[]>> = {}
+  for (const { regle: x, nb: c } of toutesRegles(e, r)) {
+    const arret = actif(x, e.jour) ? '' : ` (à l’arrêt en ${SAISONS[saisonDe(e.jour)].toLowerCase()})`
+    ;(out[x.res] ||= []).push(`${nomRegle(x)}${c > 1 ? ' ×' + c : ''} : ${quantiteTxt(x, c)}${arret}`)
+  }
+  if (e.villageois) (out.nourriture ||= []).push(`Villageois : −${e.villageois}`)
+  return out
+}
+
 /** Production attendue pour chaque saison : la base des estimations sur plusieurs mois. */
 export function previsionSaisons(e: Etat, r: Regles): Record<Saison, Record<ResKey, Prevision>> {
   // un cycle représentatif de chaque saison : avril, juillet, octobre, janvier

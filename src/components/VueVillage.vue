@@ -2,7 +2,7 @@
 import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { store, demo, moi, modifier } from '../logic/store'
 import { rejoindreBalade, type Balade } from '../logic/balade'
-import { normOrdre, prevision, decrireProduction, effetsDe, decrireEffet, cnt, actif, chantiers, toutesRegles, nomRegle, quantiteTxt, nbTxt, jauges, texteRepousses, planDe, figer, nbReligieux } from '../logic/regles'
+import { normOrdre, prevision, decrireProduction, effetsDe, decrireEffet, cnt, chantiers, detailProduction, nbTxt, jauges, texteRepousses, planDe, figer, nbReligieux } from '../logic/regles'
 import { placesLibres, cleInstance, memePlace, horsPlan, monastique, type Option, type Place, type Reperee } from '../logic/plan'
 import { saisonDe, dateMin, dateDe, nomMois, anDe, SAISONS, ORDRE_SAISONS, type Saison } from '../logic/calendrier'
 import { BI, CATS, RES, JAUGES, type CatKey, type JaugeKey } from '../data/catalogue'
@@ -285,15 +285,9 @@ const infos = computed(() => {
 
 const fc = computed(() => prevision(v.value.etat, v.value.regles))
 const lignesProd = computed(() => {
-  const toutes = toutesRegles(v.value.etat, v.value.regles)
-  return RES.map(r => {
-    const det = toutes.filter(x => x.regle.res === r.k).map(({ regle: x, nb: c }) => {
-      const arret = actif(x, v.value.etat.jour) ? '' : ` (à l’arrêt en ${SAISONS[saisonDe(v.value.etat.jour)].toLowerCase()})`
-      return `${nomRegle(x)}${c > 1 ? ' ×' + c : ''} : ${quantiteTxt(x, c)}${arret}`
-    })
-    if (r.k === 'nourriture' && v.value.etat.villageois) det.push(`Villageois : −${v.value.etat.villageois}`)
-    return { k: r.k, l: r.l, det, moy: nbTxt(Math.round(fc.value[r.k].attendu * 10) / 10), pos: fc.value[r.k].attendu > 0 }
-  }).filter(x => x.det.length)
+  const detail = detailProduction(v.value.etat, v.value.regles)
+  return RES.map(r => ({ k: r.k, l: r.l, det: detail[r.k] ?? [], moy: nbTxt(Math.round(fc.value[r.k].attendu * 10) / 10), pos: fc.value[r.k].attendu > 0 }))
+    .filter(x => x.det.length)
 })
 const jg = computed(() => jauges(v.value.etat))
 
