@@ -172,7 +172,6 @@ export const REGLES_TABLEUR: Regle[] = [
   p('t_brasseur', 'brasseur', 'biere', 1, 20, 1, true),
   p('t_brasseur_n', 'brasseur', 'nourriture', 1, 20, 1, true),
   p('t_vignoble', 'vignoble', 'vin', 1, 20, 1, true),
-  p('t_moulin', 'moulin', 'nourriture', 1),
   p('t_moulin_eau', 'moulin_eau', 'nourriture', 2),
   p('t_caserne', 'caserne', 'nourriture', 1, undefined, -1),
   p('t_peage', 'peage', 'or', 2),
@@ -196,11 +195,15 @@ export const REGLES_TABLEUR: Regle[] = [
   p('t_auberge_ap', 'auberge_ap', 'nourriture', 1, 20),
 ]
 /** version du tableur ; les règles d'un village plus ancien sont complétées à la lecture (voir completerRegles) */
-export const VERSION_TABLEUR = 3
+export const VERSION_TABLEUR = 4
 /** règles ajoutées par chaque version (2 : le monastère ; 3 : l'avant-poste minier) */
 export const AJOUTS_TABLEUR: Record<number, string[]> = {
   2: ['t_ferme_baies', 't_ferme_herbes', 't_champ_chou', 't_champ_navet', 't_refectoire', 't_distillerie'],
   3: ['t_mine_or', 't_ferme_champignons', 't_camp_chasse', 't_auberge_ap'],
+}
+/** règles retirées par chaque version (4 : le moulin, supprimé du catalogue) */
+export const RETRAITS_TABLEUR: Record<number, string[]> = {
+  4: ['t_moulin'],
 }
 export const EFFETS_TABLEUR: Effet[] = [
   { id: 't_scierie', bat: 'scierie', type: 'cout', sens: -1, val: 10, unit: 'palier', res: 'bois', cible: 'tous', note: '' },

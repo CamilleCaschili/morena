@@ -1594,20 +1594,6 @@ const TERRAINS: Record<string, ModeleTerrain> = {
     f.box(1.0, 0.45, 0.6, MURS.pierre, 0, 0, 0.9); f.box(1.1, 0.08, 0.7, CHAINE, 0, 0.45, 0.9)
     for (const x of [-0.3, 0.3]) f.boule(0.06, 0x7dff9a, x, 0.58, 0.9)
   },
-  moulin(f, o, _r, lot) {
-    // moulin-tour : tour de pierre enduite, toit conique et grandes ailes ; grange à grain, sacs de farine, charrette
-    const W = lot.w, D = lot.d, tx = -W / 2 + 1.7, tz = -0.3
-    f.cyl(1.35, 1.45, 0.45, SOCLE, tx, 0, tz, 10)
-    f.cyl(1.0, 1.35, 4.4, MURS[o.mat ?? 'enduit'], tx, 0.35, tz, 10); f.plein(tx, tz, 2.7, 2.7)
-    for (const y of [1.6, 3.1]) f.cyl(1.3 - (y - 0.35) * 0.08, 1.32 - (y - 0.35) * 0.08, 0.08, POUTRE, tx, y, tz, 10)
-    f.cone(1.3, 1.9, TOITS.chaume, tx, 4.75, tz, 10, 0)
-    f.porte(tx, tz + 1.33, 0.6, 1.25, 'z', 0.35); f.croisee(tx, 2.6, tz + 1.17, 0.32, 0.45)
-    ailes(f, tx, 4.3, tz + 1.3, 2.6)
-    const gw = W - 3.8, gx = W / 2 - gw / 2 - 0.1
-    if (gw > 1.2) corps(f, { w: gw, d: 2.4, h1: 1.6, mat: 'bois', toit: TOITS.chaume, hr: 1.3, x: gx, z: -D / 2 + 1.4, porte: 0, fen: [] })
-    for (const [x, z] of [[0, 0], [0.3, 0.15], [0.15, 0.3], [0.5, -0.1]]) sac(f, gx - 0.4 + x, D / 2 - 0.8 + z)
-    charrette(f, gx + 0.3, D / 2 - 0.5, Math.PI + 0.2, 0xe8e2d6)
-  },
   /* — Camps de la lisière (dehors, une case) — */
   bucherons(f, _o, _r, lot) {
     // camp de bûcherons : cabane et tente, grumes empilées, billot à fendre et bois de chauffage, feu de camp

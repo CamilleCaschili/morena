@@ -1,7 +1,7 @@
 import { B, BI, RES, RL, CATS, JAUGES, nomBat, type Batiment, type ResKey, type CatKey, type JaugeKey } from '../data/catalogue'
 import {
   PRIX, PRIX_QUALITE, BOISSONS, BOISSONS_CHAI, DE_BOISSON, estBoisson, qualiteDuJet, COMMERCE, METIERS, MILITAIRES, GRADES, NAISSANCE_TOUS, desGisement,
-  DORTOIRS, PAR_DORTOIR, REGLES_TABLEUR, VERSION_TABLEUR, AJOUTS_TABLEUR,
+  DORTOIRS, PAR_DORTOIR, REGLES_TABLEUR, VERSION_TABLEUR, AJOUTS_TABLEUR, RETRAITS_TABLEUR,
   type Boisson, type Grade, type Recette, type Religieux,
 } from '../data/economie'
 import { saisonDe, dateMin, SAISONS, ORDRE_SAISONS, type Saison } from './calendrier'
@@ -64,16 +64,19 @@ export interface Village { id: number; etat: Etat; regles: Regles; version: numb
 export interface LogEntry { type: 'jour' | 'constr' | 'mj'; texte: string }
 
 /**
- * Village enregistré avec une version plus ancienne du tableur : on ajoute les règles des nouveaux bâtiments, sans
- * toucher à ce que le MJ a réglé. (Elles sont écrites dans la base la prochaine fois que le MJ modifie les règles.)
+ * Village enregistré avec une version plus ancienne du tableur : on ajoute les règles des nouveaux bâtiments et on
+ * retire celles des bâtiments supprimés, sans toucher au reste de ce que le MJ a réglé. (Le résultat est écrit dans la
+ * base la prochaine fois que le MJ modifie les règles.)
  */
 export function completerRegles(r: Regles): Regles {
   const v = r.versionTableur ?? 1
   if (v >= VERSION_TABLEUR) return r
-  const nouvelles = new Set(Object.entries(AJOUTS_TABLEUR).filter(([n]) => Number(n) > v).flatMap(([, ids]) => ids))
-  const la = new Set((r.regles || []).map(x => x.id))
+  const depuis = (t: Record<number, string[]>) => new Set(Object.entries(t).filter(([n]) => Number(n) > v).flatMap(([, ids]) => ids))
+  const nouvelles = depuis(AJOUTS_TABLEUR), retirees = depuis(RETRAITS_TABLEUR)
+  const gardees = (r.regles || []).filter(x => !retirees.has(x.id))
+  const la = new Set(gardees.map(x => x.id))
   const ajout = REGLES_TABLEUR.filter(x => nouvelles.has(x.id) && !la.has(x.id)).map(x => ({ ...x }))
-  return { ...r, regles: [...(r.regles || []), ...ajout], versionTableur: VERSION_TABLEUR }
+  return { ...r, regles: [...gardees, ...ajout], versionTableur: VERSION_TABLEUR }
 }
 
 export const D100_MOYENNE = 50.5
