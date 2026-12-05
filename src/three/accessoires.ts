@@ -106,20 +106,6 @@ export function roue(f: Fab, x: number, y: number, z: number, r: number, larg = 
   g.position.set(x, y, z)
   f.anime(g)
 }
-/** ailes de moulin animées (axe selon z local) */
-export function ailes(f: Fab, x: number, y: number, z: number, L = 2.2) {
-  const g = new THREE.Group()
-  for (let i = 0; i < 4; i++) {
-    const bras = new THREE.Group(); bras.rotation.z = i * Math.PI / 2
-    const b = new THREE.Mesh(new THREE.BoxGeometry(0.08, L, 0.06), mat(BOIS_F)); b.position.y = L / 2
-    const v = new THREE.Mesh(new THREE.BoxGeometry(0.46, L * 0.75, 0.03), mat(0xefe6d2, { double: true })); v.position.set(0.27, L * 0.58, 0)
-    bras.add(b, v); g.add(bras)
-  }
-  const moyeu = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.3, 8), mat(0x3a2a1a)); moyeu.rotation.x = Math.PI / 2
-  g.add(moyeu)
-  g.position.set(x, y, z)
-  f.anime(g)
-}
 /** grue à roue de carrier */
 export function grue(f: Fab, x: number, z: number, rot = 0) {
   f.sous(x, 0, z, rot, a => {

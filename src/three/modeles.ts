@@ -5,7 +5,7 @@ import {
   MURS, TOITS, POUTRE, SOCLE, CHAINE, FER, type MatMur, type Plein,
 } from './batiments'
 import {
-  BOIS, BOIS_F, PAILLE, TOILE, OR, CUIR, NOIR, panneau, animal, charrette, tablee, sac, botte, cloture, auvent, drapeauMat, roue, ailes, grue,
+  BOIS, BOIS_F, PAILLE, TOILE, OR, CUIR, NOIR, panneau, animal, charrette, tablee, sac, botte, cloture, auvent, drapeauMat, roue, grue,
   barque, mannequin, rateliers, bouclier, tente, bancPierre, rondins, planches, lanterne, rocher, rangee, travees, muret, meule, abreuvoir, hangar,
   appentis, jardinSimples, type Lot, type ModeleTerrain, type Rnd,
 } from './accessoires'
@@ -368,32 +368,6 @@ const MODELES: Record<string, Modele> = {
     rondins(f, 1.3, -1.0, 3, 1.1); rondins(f, -1.3, 1.3, 2, 0.9)
     tente(f, 1.3, 1.2, 0.7, 1.3, 0x7a6448, 0x5a4a3a)
     f.box(0.04, 1.3, 0.04, BOIS, 0.6, 0, 1.4).rotation.z = 0.2
-  },
-  moulin_eau(f) {
-    const i = corps(f, { w: 2.2, d: 1.9, h1: 1.9, h2: 1.2, j: 0, mat: 'pierre', haut: 'enduit', toit: TOITS.rouge, hr: 1.6, x: -0.65, porte: 0.29, fen: [-0.5], fen2: [-0.29, 0.29], chem: [-0.6, -0.4] })
-    // bief
-    f.box(0.95, 0.06, 3.6, 0x4a3d2c, 1.4, 0, 0); f.box(0.85, 0.04, 3.6, matEau, 1.4, 0.04, 0)
-    for (const s of [-1, 1]) f.box(0.12, 0.3, 3.6, SOCLE, 1.4 + s * 0.48, 0, 0)
-    f.sous(1.4, 0, 0, Math.PI / 2, a => roue(a, 0, 0.95, 0, 0.9, 0.5))
-    f.box(0.2, 0.2, 0.4, BOIS_F, 0.65, 0.85, 0)
-    sac(f, -1.2, 1.4); sac(f, -0.9, 1.5); sac(f, -1.05, 1.45, 0.25)
-    void i
-  },
-  moulin_vent(f) {
-    // moulin sur pivot : cabine de bois sur un chevalet
-    f.box(2.0, 0.14, 0.14, BOIS); f.box(0.14, 0.14, 2.0, BOIS)
-    for (const s of [-1, 1]) {
-      f.piece(0.1, 1.2, 0.1, BOIS, s * 0.4, 0.55, 0).rotation.z = s * 0.6
-      f.piece(0.1, 1.2, 0.1, BOIS, 0, 0.55, s * 0.4).rotation.x = -s * 0.6
-    }
-    f.cyl(0.18, 0.2, 1.5, BOIS_F, 0, 0, 0, 8)
-    f.box(1.3, 1.6, 1.1, MURS.bois, 0, 1.4, 0); f.planches(1.3, 1.6, 1.1, 1.4)
-    f.toit(1.6, 1.4, 0.8, TOITS.chaume, 0, 3.0, 0, MURS.bois, 1.3)
-    f.fenetre(0.66, 2.3, 0, 0.3, 0.35, 'x')
-    ailes(f, 0, 2.5, 0.65, 2.0)
-    f.piece(0.1, 0.1, 1.9, BOIS, 0, 1.0, -1.1).rotation.x = 0.6
-    for (let k = 0; k < 5; k++) f.piece(0.5, 0.04, 0.08, BOIS, 0, 0.3 + k * 0.25, -0.75 - k * 0.15)
-    sac(f, 1.0, 1.0); sac(f, 1.3, 0.8)
   },
   tannerie(f) {
     const i = corps(f, { w: 2.4, d: 1.6, h1: 1.8, mat: 'bois', toit: TOITS.chaume, hr: 1.6, x: -0.3, z: -0.95, porte: 0.6, fen: [-0.6] })
@@ -1715,23 +1689,6 @@ const TERRAINS: Record<string, ModeleTerrain> = {
       rateliers(a, yx, -l / 2 + 0.6, 4)
     })
   },
-  moulin_eau(f, _o, _r, lot) {
-    // moulin à eau : maison du meunier en pierre, bief le long de la maison et grande roue à aubes ;
-    // sacs de farine et charrette au fond ; dessiné le long de x puis tourné
-    f.sous(0, 0, 0, -Math.PI / 2, a => {
-      const L = lot.d, l = lot.w, bw = Math.min(L - 3.0, 7), bd = Math.min(l - 2.4, 3.2), bx = L / 2 - 0.4 - bw / 2, bz = -l / 2 + 0.2 + bd / 2
-      const i = corps(a, { w: bw, d: bd, h1: 2.0, h2: 1.2, j: 0, mat: 'pierre', haut: 'enduit', toit: TOITS.rouge, hr: 1.7, x: bx, z: bz, entree: 'x', porte: 0, fen: [-0.9, 0.9], chem: [-bw / 2 + 0.6, -0.4] })
-      for (const x of travees(bw - 1.0, 1.2)) a.croisee(bx + x, i.y1 + 0.4, bz + bd / 2 + 0.01, 0.34, 0.5)
-      const zr = bz + bd / 2 + 1.0
-      a.box(L - 0.4, 0.06, 0.9, 0x4a3d2c, 0, 0, zr); a.box(L - 0.4, 0.04, 0.8, matEau, 0, 0.04, zr)
-      for (const s of [-1, 1]) a.box(L - 0.4, 0.3, 0.12, SOCLE, 0, 0, zr + s * 0.48)
-      roue(a, bx - bw / 4, 1.05, zr, 1.0, 0.55)
-      a.box(0.2, 0.2, 0.5, BOIS_F, bx - bw / 4, 1.0, zr - 0.6)
-      const yx = (bx - bw / 2 - L / 2) / 2
-      for (const [x, z] of [[0, 0], [0.3, 0.12], [0.15, 0.28], [0.5, -0.1]]) sac(a, yx + x, bz + z)
-      charrette(a, yx, bz - 0.9, Math.PI / 2, 0xe8e2d6)
-    })
-  },
   tannerie(f, _o, _r, lot) {
     // tannerie : bâtiment de bois, peaux tendues sur des cadres devant ; à côté, les fosses de tannage en rangées
     const W = lot.w, D = lot.d, d = Math.min(D - 2.6, 3.0), z0 = -D / 2 + 0.2 + d / 2, bw = Math.min(W * 0.45, 6), bx = -W / 2 + bw / 2 + 0.2
@@ -1901,17 +1858,6 @@ const TERRAINS: Record<string, ModeleTerrain> = {
     for (const [x, z] of [[0, 0], [0.3, 0.15], [0.15, 0.3], [-0.3, 0.1]]) sac(f, x, D / 2 - 1.2 + z)
     charrette(f, -W / 4, D / 2 - 0.8, 0.2, PAILLE); charrette(f, W / 4, D / 2 - 0.9, -0.3, 0xd8bf55)
   },
-  moulin_vent(f, _o, rnd, lot) {
-    // moulin à vent sur pivot, grand, au fond du terrain ; maison du meunier sur le devant, sacs de farine, charrette
-    const W = lot.w, D = lot.d, mz = -D / 4
-    f.sous(0, 0, mz, 0, a => MODELES.moulin_vent(a, {}, rnd), 1.7)
-    f.plein(0, mz, 2.4, 2.4)
-    corps(f, { w: 4.4, d: 3.0, h1: 1.7, h2: 1.2, j: 0.12, mat: 'enduit', toit: TOITS.chaume, hr: 1.6, x: -W / 2 + 2.6, z: D / 2 - 2.0, porte: 0.6, fen: [-1.2], fen2: [-1, 0, 1], chem: [-1.5, -0.4] })
-    for (const [x, z] of [[0, 0], [0.3, 0.15], [0.15, 0.3], [0.5, -0.1]]) sac(f, 1.4 + x, mz + 2.4 + z)
-    charrette(f, W / 2 - 2.0, D / 2 - 1.6, Math.PI + 0.3, 0xe8e2d6)
-    cloture(f, W / 2 - 4.0, D / 2 - 3.4, W / 2 - 0.3, D / 2 - 0.3, true)
-    animal(f, W / 2 - 2.2, D / 2 - 2.6, 0.5, 'cheval', 0x8a7055)
-  },
   phare(f, _o, _r, lot) {
     // phare : haute tour rayée sur son rocher, lanterne qui brille la nuit ; maison du gardien, barque, rochers
     const W = lot.w, D = lot.d, tx = -W / 4, tz = -D / 4
@@ -1949,7 +1895,7 @@ const TERRAINS: Record<string, ModeleTerrain> = {
     rateliers(f, -W / 2 + 1.4, D / 2 - 1.2, 5); rateliers(f, W / 2 - 1.4, D / 2 - 1.2, 5)
   },
   scierie_ind(f, _o, _r, lot) {
-    // scierie industrielle : grand moulin de bois à étage le long d'un bief, roue à aubes qui entraîne les scies ;
+    // scierie industrielle : grand bâtiment de bois à étage le long d'un bief, roue à aubes qui entraîne les scies ;
     // parc à grumes et piles de planches
     const W = lot.w, D = lot.d, bw = Math.min(W * 0.55, 7), bd = 4.0, bx = -W / 2 + bw / 2 + 0.4, bz = -D / 2 + bd / 2 + 0.4
     corps(f, { w: bw, d: bd, h1: 2.4, h2: 1.2, j: 0, mat: 'bois', haut: 'bois', toit: TOITS.ardoise, hr: 1.8, x: bx, z: bz, porte: -bw / 2 + 0.9, pw: 1.1, ph: 1.7, fen: travees(bw - 2.4, 1.2).map(x => x + 0.8), fen2: travees(bw - 0.6, 1.0) })
@@ -2183,7 +2129,7 @@ type Rect = { x0: number; x1: number; z0: number; z1: number }
 /** Cour autour d'un bâtiment : clôture (haie, muret ou barrière selon le bâtiment) sur les côtés et le fond,
  * ouverte sur la rue ; quelques objets dans l'espace libre, selon le métier. */
 /** bâtiments des plaines et des champs : cour de ferme */
-const CAMPAGNE = ['silos', 'moulin_vent', 'moulin_eau', 'elevage_ext', 'charbonniere', 'relais']
+const CAMPAGNE = ['silos', 'elevage_ext', 'charbonniere', 'relais']
 function cour(f: Fab, b: { id: string; cat: string; shape: string; opt: ShapeOpt }, lot: Lot, R: Rect, rnd: Rnd) {
   const W = lot.w, D = lot.d
   if (Math.min(W, D) < 3.5 || W * D - (R.x1 - R.x0) * (R.z1 - R.z0) < W * D * 0.3) return
@@ -2360,7 +2306,7 @@ export function construireChantier(id: string, seed = 0, lot?: Lot): THREE.Group
     sac(f, 1.0, -0.4); sac(f, 1.2, -0.2)
     for (let x = -px + 0.3; x < px; x += 0.8) f.box(0.05, 0.3, 0.05, BOIS, x, 0, -pz + 0.4)
   } else {
-    const haut = b.shape === 'tour' || b.shape === 'chapelle' || b.shape === 'moulin' || b.opt.big || b.shape === 'grand'
+    const haut = b.shape === 'tour' || b.shape === 'chapelle' || b.opt.big || b.shape === 'grand'
     // les murs qui montent couvrent l'essentiel du terrain
     const w = Math.max(2.2, Math.min(W - 1.4, W * 0.85)), d = Math.max(1.8, Math.min(D - 1.6, D * 0.8)), h = haut ? 2.4 : 1.6
     const bois = b.opt.mat === 'bois' || b.shape === 'grange'

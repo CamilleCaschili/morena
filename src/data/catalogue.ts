@@ -11,7 +11,7 @@ export type EmplKey = 'T' | 'M' | 'F' | 'P' | 'E' | 'C' | 'V' | 'PE'
 export type Shape =
   | 'maison' | 'atelier' | 'grand' | 'grange' | 'tour' | 'chapelle' | 'puits' | 'champ' | 'verger' | 'vigne'
   | 'ruches' | 'camp' | 'mine' | 'carriere' | 'place' | 'route' | 'fosse' | 'palissade' | 'mur' | 'porte'
-  | 'etal' | 'arene' | 'stele' | 'sanctuaire' | 'moulin' | 'deco'
+  | 'etal' | 'arene' | 'stele' | 'sanctuaire' | 'deco'
 export interface ShapeOpt { mat?: 'bois' | 'pierre' | 'enduit' | 'sombre'; roof?: 'rouge' | 'ardoise' | 'chaume' | 'vert' | 'bleu'; big?: boolean; cabin?: boolean; flowers?: boolean }
 /** Prospérité, Cohésion, Sécurité */
 export type JaugeKey = 'pro' | 'coh' | 'sec'
@@ -86,7 +86,7 @@ const RAW: Raw[] = [
 ['menuisier','Menuisier','commerce','T',[15,0,0,0,15,0],2,'','atelier',{mat:'bois',roof:'chaume'},'+1 Prospérité (mobilier, charpentes de qualité)',[1,0,0]],
 ['teinturier','Teinturier','commerce','T',[0,0,0,0,0,15],2,'tissage,alchimiste','atelier',{roof:'bleu'},'+1 Prospérité (tissus teints, plus grande valeur marchande)',[1,0,0]],
 ['ceinturier','Maître-ceinturier','commerce','T',[0,0,0,0,0,0],2,'tannerie','maison',{mat:'bois'},'+1 Prospérité (ceintures, sacs, harnais de qualité)',[1,0,0]],
-['boulangerie','Boulangerie','commerce','T',[12,10,0,10,0,0],2,'moulin_eau|moulin_vent','atelier',{roof:'rouge'},'+2 Cohésion, +1 Prospérité (le pain frais rassure et nourrit)',[1,2,0]],
+['boulangerie','Boulangerie','commerce','T',[12,10,0,10,0,0],2,'','atelier',{roof:'rouge'},'+2 Cohésion, +1 Prospérité (le pain frais rassure et nourrit)',[1,2,0]],
 ['parfumerie','Parfumerie','commerce','T',[0,0,0,0,0,0],2,'herboristerie','maison',{roof:'bleu'},'+1 Prospérité, +1 Cohésion (produit de luxe, fierté locale)',[1,1,0]],
 ['herboristerie','Herboristerie / apothicaire','sante','T',[10,0,0,0,0,0],2,'','maison',{roof:'vert'},'+1 Cohésion (soins de base, remèdes) ; réduit légèrement l\'impact des crises sanitaires',[0,1,0]],
 ['alchimiste','Atelier d\'alchimiste','sante','T',[0,15,0,0,15,0],3,'herboristerie','tour',{mat:'enduit',roof:'vert'},'Débloque des potions/ingrédients rares pour les PJ ; bonne accroche narrative'],
@@ -108,7 +108,7 @@ const RAW: Raw[] = [
 ['poterie','Atelier de poterie','industrie','T',[8,10,0,0,0,0],2,'','atelier',{roof:'rouge'},'+1 Prospérité (poteries et céramiques utilitaires et décoratives)',[1,0,0]],
 ['chandelle','Fabrique de chandelles','industrie','T',[8,0,0,0,0,0],2,'apiculteur','maison',{roof:'chaume'},'+1 Cohésion (éclairage, veillées) ; petite source de revenu (+1 Prospérité)',[1,1,0]],
 ['mine','Mine','industrie','T',[0,25,0,0,0,0],5,'@gisement','mine',{},'Exploite un gisement prospecté (minerai, roche…) ; sa production dépend de la qualité du gisement'],
-['fromagerie','Fromagerie','agri','T',[10,0,0,15,0,0],2,'elevage,moulin_eau|moulin_vent','maison',{roof:'chaume'},'+1 Prospérité, +1 Cohésion (spécialité locale appréciée)',[1,1,0]],
+['fromagerie','Fromagerie','agri','T',[10,0,0,15,0,0],2,'elevage','maison',{roof:'chaume'},'+1 Prospérité, +1 Cohésion (spécialité locale appréciée)',[1,1,0]],
 ['champs','Champs cultivés','agri','T',[15,0,0,0,0,0],4,'puits','champ',{},'+2 Prospérité',[2,0,0]],
 ['verger','Verger','agri','T',[10,0,0,0,0,0],3,'','verger',{},'+1 Prospérité, +1 Cohésion (symbole de long terme, patience)',[1,1,0]],
 ['elevage','Ferme d\'élevage','agri','T',[20,0,0,20,0,0],3,'puits,champs','grange',{},'+2 Prospérité (viande, cuir, lait en continu) ; alimente Boucher-Charcutier et Formagerie',[2,0,0]],
@@ -116,7 +116,7 @@ const RAW: Raw[] = [
 ['apiculteur','Apiculteur','agri','T',[10,0,0,0,0,0],2,'','ruches',{},'+1 Prospérité (miel, cire) ; débloque la Fabrique de chandelle',[1,0,0]],
 ['vignoble','Vignoble','agri','T',[0,0,0,15,0,0],3,'tonnelier','vigne',{},'+1 Prospérité, +1 Cohésion (vin local, tradition, fierté)',[1,1,0]],
 ['chasseurs','Cabane de chasseurs / rôdeurs','agri','T',[25,0,0,12,0,8],3,'','camp',{cabin:true},'+1 Prospérité, +1 Sécurité (éclaireurs contre les menaces de la forêt)',[1,0,1]],
-['cuisines','Cuisines communes','agri','T',[20,0,0,20,5,0],3,'moulin_eau|moulin_vent','grand',{mat:'bois',roof:'rouge'},'Apporte 1d20 Nourriture par mois, même en hiver'],
+['cuisines','Cuisines communes','agri','T',[20,0,0,20,5,0],3,'','grand',{mat:'bois',roof:'rouge'},'Apporte 1d20 Nourriture par mois, même en hiver'],
 ['boucher','Boucher-charcutier','agri','T',[8,0,0,12,10,0],2,'elevage','maison',{roof:'rouge'},'+1 Prospérité (viande conservée, moins de gaspillage)',[1,0,0]],
 ['cuisines_chateau','Cuisines de château','agri','T',[15,10,25,30,10,20],3,'bastion|bastion_roc','grand',{mat:'pierre',roof:'ardoise'},'Apporte 1d100 Nourriture par mois, même en hiver'],
 ['chapelle_mon','Chapelle monastique','monastere','T',[15,25,10,0,0,15],3,'','chapelle',{mat:'pierre'},'+2 Cohésion (cœur spirituel du monastère)',[0,2,0]],
@@ -154,7 +154,6 @@ const RAW: Raw[] = [
 ['bibliotheque','Bibliothèque','loisirs','T',[15,10,0,0,0,0],3,'ecole','grand',{mat:'pierre',roof:'ardoise'},'+2 Cohésion (savoir préservé, transmission) ; peut receler un indice sur le monstre ou le passé du village',[0,2,0]],
 ['silos','Silos géants','special','P',[25,15,0,25,0,0],4,'','tour',{mat:'bois',roof:'chaume'},'+3 Prospérité, réserve de nourriture qui évite toute famine future',[3,0,0]],
 ['elevage_ext','Élevage extensif','special','P',[25,0,0,20,0,8],4,'elevage','grange',{},'+2 Prospérité, +1 Cohésion (fierté agricole)',[2,1,0]],
-['moulin_vent','Moulin à vent','special','P',[28,15,0,0,0,10],4,'','moulin',{},'+2 Prospérité automatique par tour',[2,0,0]],
 ['orfevrerie','Orfèvrerie','special','M',[0,10,0,0,5,0],4,'mine_precieuse|mine','maison',{mat:'pierre',roof:'bleu'},'+2 Prospérité, +1 Cohésion',[2,1,0]],
 ['bastion_roc','Bastion rocheux','special','M',[0,55,25,0,0,0],8,'muraille','tour',{mat:'sombre',roof:'ardoise',big:true},'+3 Sécurité (défense quasi imprenable)',[0,0,3]],
 ['carriere_ind','Carrière industrielle','special','M',[0,25,0,0,0,0],5,'carriere','carriere',{},'Production de pierre x2'],
@@ -170,7 +169,6 @@ const RAW: Raw[] = [
 ['scierie_ind','Scierie industrielle','special','F',[25,0,0,0,0,0],3,'scierie','grange',{mat:'bois',roof:'ardoise'},'Production de bois x2'],
 ['trappeurs','Cabane de trappeurs','special','F',[20,0,0,8,0,10],3,'chasseurs','camp',{cabin:true},'Spécialisé dans la traque d\'animaux rares pour leur fourrure ; source de revenu supplémentaire (Or)'],
 ['sanctuaire','Sanctuaire druidique','special','F',[15,0,0,0,0,10],4,'','sanctuaire',{},'+2 Cohésion ; peut apaiser ou au contraire réveiller quelque chose dans la forêt (accroche narrative à double tranchant)',[0,2,0]],
-['moulin_eau','Moulin à eau','agri','PE',[20,15,0,0,0,0],3,'','moulin',{},'+2 Nourriture par tour automatique ; nécessite un cours d\'eau à proximité'],
 ['mine_fer','Mine de fer','special','M',null,0,'','mine',{},'Gisement déjà exploité au début de la partie'],
 ['mine_precieuse','Mine précieuse','special','M',null,0,'','mine',{},'Gisement déjà exploité au début de la partie'],
 // avant-poste minier : dans la montagne, au gisement d'or dessiné par le MJ (voir carte.ts)
@@ -233,9 +231,9 @@ const TAILLES: Record<string, [number, number]> = {
   vignoble: [10, 6], chasseurs: [2, 2], cuisines: [4, 2], boucher: [2, 2], cuisines_chateau: [6, 4],
   tour_guet: [1, 1], caserne: [4, 4], portes: [1, 1], bastion: [10, 6],
   place: [4, 4], taverne: [4, 2], arene: [8, 4], theatre: [3, 2], bains: [2, 2], bibliotheque: [2, 2],
-  silos: [4, 4], elevage_ext: [10, 10], moulin_vent: [4, 4], orfevrerie: [2, 2], bastion_roc: [10, 6], carriere_ind: [4, 4],
+  silos: [4, 4], elevage_ext: [10, 10], orfevrerie: [2, 2], bastion_roc: [10, 6], carriere_ind: [4, 4],
   grand_marche: [3, 3], relais: [2, 2], peage: [2, 2], port: [8, 2], chantier_naval: [4, 2], phare: [4, 4],
-  garnison: [4, 4], antenne: [2, 2], scierie_ind: [4, 4], trappeurs: [2, 2], sanctuaire: [2, 2], moulin_eau: [2, 4],
+  garnison: [4, 4], antenne: [2, 2], scierie_ind: [4, 4], trappeurs: [2, 2], sanctuaire: [2, 2],
   // monastère
   chapelle_mon: [3, 5], dortoir_moines: [2, 4], dortoir_nonnes: [2, 4], scriptorium: [2, 3], cloitre: [4, 4], abbatiale: [6, 10],
   tresorerie: [2, 2], ermitage: [1, 1], enclos_mon: [6, 6], ferme_baies: [4, 4], ferme_herbes: [4, 4], champ_chou: [6, 4], champ_navet: [6, 4],

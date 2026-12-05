@@ -23,7 +23,7 @@ export type Place = [number, number] | [number, number, number]
 /** formes qui dessinent l'enceinte au lieu d'occuper une case */
 export const ENCEINTE: Shape[] = ['palissade', 'mur', 'fosse', 'porte']
 const FORMES_EXT: Shape[] = ['champ', 'verger', 'vigne', 'ruches', 'camp', 'mine', 'carriere']
-const IDS_EXT = ['elevage', 'elevage_ext', 'silos', 'moulin_vent', 'moulin_eau', 'charbonniere', 'scierie', 'scierie_ind', 'tannerie']
+const IDS_EXT = ['elevage', 'elevage_ext', 'silos', 'charbonniere', 'scierie', 'scierie_ind', 'tannerie']
 
 export const dansEnceinte = (id: string) => !!BI[id] && ENCEINTE.includes(BI[id].shape)
 export const monastique = (id: string) => BI[id]?.cat === 'monastere'
@@ -94,9 +94,8 @@ function attrait(id: string, res?: string): { p: P; vigne?: boolean } {
   const s = BI[id]?.shape
   if (s === 'vigne' || s === 'verger') return { p: [-7.2, 0.6], vigne: true }
   if (id === 'elevage' || id === 'elevage_ext') return { p: [-7, 12] }
-  if (s === 'champ' || id === 'silos' || id === 'moulin_vent') return { p: [-3.5, 9.5] }
+  if (s === 'champ' || id === 'silos') return { p: [-3.5, 9.5] }
   if (s === 'ruches') return { p: [-8, 7.5] }
-  if (id === 'moulin_eau') return { p: [2, 11.5] }
   if (id === 'tannerie') return { p: [0, 14] }
   if (s === 'mine') return { p: SITES[id === 'mine_fer' ? 'fer' : id === 'mine_precieuse' ? 'minerai_or' : res ?? ''] ?? [-8.5, -9] }
   if (s === 'carriere') return { p: [-8.5, -8] }

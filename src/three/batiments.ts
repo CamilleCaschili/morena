@@ -840,25 +840,6 @@ export function construireModele(shape: Shape, o: ShapeOpt, seed = 0): THREE.Gro
       f.arbre(0, 0, 1.4, 0x3f6e3a)
       break
     }
-    case 'moulin': {
-      f.cyl(1.0, 1.1, 0.4, SOCLE, 0, 0, 0, 8)
-      f.cyl(0.75, 1.0, 3.4, MURS[o.mat ?? 'enduit'], 0, 0.3, 0, 8)
-      for (const y of [1.4, 2.6]) f.cyl(0.92 - (y - 0.3) * 0.07, 0.94 - (y - 0.3) * 0.07, 0.07, POUTRE, 0, y, 0, 8)
-      f.cone(1.05, 1.6, TOITS.chaume, 0, 3.7, 0, 8, 0)
-      f.porte(0, 0.97, 0.55, 1.2, 'z', 0.3); f.croisee(0, 2.2, 0.86, 0.32, 0.45)
-      const ailes = new THREE.Group()
-      ailes.position.set(0, 3.3, 1.05)
-      for (let i = 0; i < 4; i++) {
-        const bras = new THREE.Group(); bras.rotation.z = i * Math.PI / 2
-        const b = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.4, 0.06), mat(0x5c4128)); b.position.y = 1.2
-        const voile = new THREE.Mesh(new THREE.BoxGeometry(0.5, 1.8, 0.03), mat(0xefe6d2, { double: true })); voile.position.set(0.29, 1.4, 0)
-        bras.add(b, voile); ailes.add(bras)
-      }
-      const moyeu = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 0.3, 8), mat(0x3a2a1a)); moyeu.rotation.x = Math.PI / 2
-      ailes.add(moyeu)
-      f.anime(ailes)
-      break
-    }
   }
   fusionner(f.g)
   f.g.userData.smoke = f.smoke
