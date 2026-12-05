@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { mat, fonce } from './batiments'
 
 /* Petit personnage médiéval pour la balade (modelé en mètres, regard vers +z).
@@ -21,16 +22,25 @@ export interface Skin {
   nom: string
   peau: number
   cheveux: number
-  coiffure: 'capuche' | 'court' | 'queue' | 'long' | 'chapeau' | 'heaume' | 'tricorne'
+  /** plaque : cheveux plaqués en arrière au gel, front dégagé */
+  coiffure: 'capuche' | 'court' | 'queue' | 'long' | 'chapeau' | 'heaume' | 'tricorne' | 'plaque'
   /** oreilles pointues */
   elfe?: boolean
   barbe?: { couleur: number; longue?: boolean }
   yeux?: number
+  sourcils?: number
+  /** anneau à l'arcade sourcilière */
+  piercing?: number
+  /** grosse chaîne autour du cou */
+  chaine?: number
+  /** chemise ouverte en V sur le torse (haut simple, sans robe ni jupe) */
+  colOuvert?: boolean
   /** absente : couleur propre au joueur */
   tunique?: number
   robe?: boolean
   /** jupe longue d'une autre couleur que le haut (qui reste `tunique`), manches évasées */
   jupe?: number
+  /** avec une jupe : ceinture ajustée ; sinon couleur de la ceinture (cuir brun par défaut) */
   ceinture?: number
   jambes: number
   bottes: number
@@ -75,6 +85,12 @@ export const SKINS: Record<string, Skin> = {
     tunique: 0xf4f1ea, jupe: 0x7a1424, ceinture: 0x2a1e18, jambes: 0x7a1424, bottes: 0x2a1e18,
     chapeau: 0x1c1a1c, galon: 0xd8a830, baton: { bois: 0x3a2618, cristal: 0xff8a1a, griffes: 0xd8a830 }, compagnon: 0xff8a1a,
   },
+  eduardo: {
+    // le MJ : taille moyenne, brun, cheveux plaqués en arrière au gel, piercing à l'arcade, grosse chaîne en or
+    nom: 'Eduardo (MJ)', peau: 0xd9a077, cheveux: 0x24180f, coiffure: 'plaque', yeux: 0x2a1a10, sourcils: 0x24180f,
+    piercing: 0xe4e8ec, chaine: 0xe8b830, tunique: 0x1c1c21, colOuvert: true, ceinture: 0x141214,
+    jambes: 0x3c3f4a, bottes: 0x141214,
+  },
 }
 export const skinDe = (id?: string | null) => SKINS[id ?? ''] ?? SKINS.villageois
 
@@ -89,6 +105,66 @@ function lueur(c: number, opacite = 1) {
     lueurs.set(k, m)
   }
   return m
+}
+/** Métaux polis (or, argent) : reflet net et une pointe d'éclat pour rester lisibles de loin. */
+const metaux = new Map<number, THREE.Material>()
+function metal(c: number) {
+  let m = metaux.get(c)
+  if (!m) {
+    m = new THREE.MeshStandardMaterial({ color: c, emissive: fonce(c, 0.22), roughness: 0.25, metalness: 0.35, flatShading: true })
+    m.userData.partage = true
+    metaux.set(c, m)
+  }
+  return m
+}
+
+/* Haut simple (cylindre 0,2 → 0,3 entre y = 0,77 et 1,53, huit pans dont une arête face à +z) :
+   profondeur de sa surface avant, pour y poser à plat un col ouvert ou une chaîne. */
+const HAUT_TORSE = 1.53
+const zTorse = (x: number, y: number) => 0.2 + 0.1 * (HAUT_TORSE - y) / 0.76 - Math.tan(Math.PI / 8) * Math.abs(x)
+
+/** Polygone posé sur l'avant du torse (points (x, y) d'un même côté de l'arête centrale, sens trigonométrique vu de face). */
+function surTorse(pts: [number, number][], ecart = 0.003) {
+  const geo = new THREE.BufferGeometry()
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pts.flatMap(([x, y]) => [x, y, zTorse(x, y) + ecart]), 3))
+  geo.setIndex(pts.slice(2).flatMap((_, k) => [0, k + 1, k + 2]))
+  geo.computeVertexNormals()
+  return geo
+}
+
+/** Grosse chaîne : maillons alternés le long d'une boucle qui fait le tour du cou sur les épaules
+ * et descend en pointe sur le torse. Une seule géométrie pour tous les maillons. */
+function geoChaine() {
+  const o = 0.014, haut = HAUT_TORSE + 0.015
+  const devant: [number, number, number][] = [
+    [0, 1.385, zTorse(0, 1.385) + o], [0.045, 1.405, zTorse(0.045, 1.405) + o], [0.085, 1.45, zTorse(0.085, 1.45) + o],
+    [0.112, 1.5, zTorse(0.112, 1.5) + o], [0.125, haut, zTorse(0.125, HAUT_TORSE) + 0.004],
+    [0.138, haut, 0.06], [0.128, haut, -0.05], [0.085, haut, -0.11],
+  ]
+  const pts = [...devant, [0, haut, -0.13] as [number, number, number], ...devant.slice(1).reverse().map(([x, y, z]) => [-x, y, z] as [number, number, number])]
+  const courbe = new THREE.CatmullRomCurve3(pts.map(([x, y, z]) => new THREE.Vector3(x, y, z)), true, 'centripetal')
+  const maillon = new THREE.TorusGeometry(0.021, 0.0085, 4, 8)
+  maillon.scale(1.3, 1, 1)
+  const n = Math.round(courbe.getLength() / 0.034)
+  const X = new THREE.Vector3(), Y = new THREE.Vector3(), Z = new THREE.Vector3(), haut3 = new THREE.Vector3(0, 1, 0), mx = new THREE.Matrix4()
+  const geos: THREE.BufferGeometry[] = []
+  for (let i = 0; i < n; i++) {
+    const p = courbe.getPointAt(i / n)
+    X.copy(courbe.getTangentAt(i / n))
+    // à plat contre le corps : sur la poitrine, face vers l'avant ; sur les épaules, face vers le haut
+    Z.set(p.x, 0, p.z).normalize().lerp(haut3, THREE.MathUtils.smoothstep(p.y, 1.49, HAUT_TORSE))
+    Z.addScaledVector(X, -Z.dot(X)).normalize()
+    Y.crossVectors(Z, X)
+    // un maillon sur deux tourné d'un quart de tour : ils s'enchaînent
+    if (i % 2) mx.makeBasis(X, Z, Y.negate())
+    else mx.makeBasis(X, Y, Z)
+    mx.setPosition(p)
+    geos.push(maillon.clone().applyMatrix4(mx))
+  }
+  maillon.dispose()
+  const geo = mergeGeometries(geos)!
+  for (const g of geos) g.dispose()
+  return geo
 }
 
 export interface Perso {
@@ -154,15 +230,27 @@ export function construirePerso(skinId: string, couleurJoueur: number, pseudo?: 
     m(new THREE.BoxGeometry(0.16, 0.06, 0.02), sk.peau, 0, 1.47, 0.2)
   } else if (sk.robe) m(new THREE.CylinderGeometry(0.2, 0.38, 1.35, 8), tunique, 0, 0.83, 0)
   else m(new THREE.CylinderGeometry(0.2, 0.3, 0.76, 8), tunique, 0, 1.15, 0)
-  if (sk.ceinture) {
+  const colOuvert = sk.colOuvert && !sk.robe && !sk.jupe
+  if (colOuvert) {
+    // chemise ouverte : peau en V jusqu'au milieu de la poitrine, revers rabattus, col relevé derrière la nuque
+    const bas = 1.37, l = 0.075
+    m(surTorse([[0, bas], [l, HAUT_TORSE], [0, HAUT_TORSE]]), sk.peau, 0, 0, 0)
+    m(surTorse([[0, bas], [0, HAUT_TORSE], [-l, HAUT_TORSE]]), sk.peau, 0, 0, 0)
+    const revers = new THREE.Color(tunique).lerp(new THREE.Color(0xffffff), 0.14).getHex()
+    m(surTorse([[0, bas], [0.025, bas - 0.03], [0.135, HAUT_TORSE], [l, HAUT_TORSE]], 0.006), revers, 0, 0, 0)
+    m(surTorse([[0, bas], [-l, HAUT_TORSE], [-0.135, HAUT_TORSE], [-0.025, bas - 0.03]], 0.006), revers, 0, 0, 0)
+    const col = m(new THREE.CylinderGeometry(0.105, 0.125, 0.07, 8, 1, true, Math.PI * 0.6, Math.PI * 0.8), tunique, 0, HAUT_TORSE + 0.03, -0.01)
+    col.material = mat(tunique, { double: true })
+  }
+  if (sk.ceinture && sk.jupe) {
     m(new THREE.CylinderGeometry(0.225, 0.23, 0.11, 8), sk.ceinture, 0, 0.97, 0)
     m(new THREE.BoxGeometry(0.08, 0.1, 0.03), 0xd4a83a, 0, 0.98, 0.23)
   } else {
-    m(new THREE.CylinderGeometry(0.265, 0.27, 0.07, 8), 0x6b4a2e, 0, 1.0, 0)
+    m(new THREE.CylinderGeometry(0.265, 0.27, 0.07, 8), sk.ceinture ?? 0x6b4a2e, 0, 1.0, 0)
     m(new THREE.BoxGeometry(0.08, 0.1, 0.03), 0xd4a83a, 0, 1.0, 0.27)
   }
   if (sk.cape) m(new THREE.BoxGeometry(0.46, 1.0, 0.04), sk.cape, 0, 0.98, -0.25).rotation.x = 0.1
-  else if (!sk.armure && !sk.robe && !sk.jupe) m(new THREE.BoxGeometry(0.44, 0.72, 0.04), fonce(tunique, 0.6), 0, 1.12, -0.24).rotation.x = 0.12
+  else if (!sk.armure && !sk.robe && !sk.jupe && !colOuvert) m(new THREE.BoxGeometry(0.44, 0.72, 0.04), fonce(tunique, 0.6), 0, 1.12, -0.24).rotation.x = 0.12
 
   // armure
   const a = sk.armure
@@ -237,6 +325,13 @@ export function construirePerso(skinId: string, couleurJoueur: number, pseudo?: 
   const plat = sk.coiffure === 'tricorne'
   for (const s of [-1, 1]) m(new THREE.BoxGeometry(0.04, plat ? 0.07 : 0.035, 0.02), sk.yeux ?? 0x2a241d, s * 0.06, plat ? 1.72 : 1.74, plat ? 0.165 : 0.15)
   if (sk.elfe) for (const s of [-1, 1]) { const o = m(new THREE.ConeGeometry(0.035, 0.17, 4), sk.peau, s * 0.17, 1.76, -0.02); o.rotation.set(0, 0, -s * 1.15) }
+  // sourcils un peu froncés (le bout intérieur plus bas)
+  if (sk.sourcils) for (const s of [-1, 1]) m(new THREE.BoxGeometry(0.065, 0.02, 0.03), sk.sourcils, s * 0.062, 1.785, 0.135).rotation.set(-0.35, s * 0.3, s * 0.15)
+  if (sk.piercing) {
+    // anneau qui traverse le bout de l'arcade
+    const a = m(new THREE.TorusGeometry(0.02, 0.006, 4, 10), metal(sk.piercing), 0.1, 1.783, 0.112)
+    a.rotation.y = -0.83
+  }
   if (sk.barbe) {
     if (sk.barbe.longue) { const b = m(new THREE.ConeGeometry(0.12, 0.38, 6), sk.barbe.couleur, 0, 1.5, 0.1); b.rotation.x = Math.PI }
     else m(new THREE.BoxGeometry(0.2, 0.1, 0.08), sk.barbe.couleur, 0, 1.62, 0.11)
@@ -285,6 +380,20 @@ export function construirePerso(skinId: string, couleurJoueur: number, pseudo?: 
       }
       break
     }
+    case 'plaque': {
+      // calotte collée au crâne et basculée vers l'arrière : front dégagé, nuque couverte ;
+      // sillons du peigne plus clairs, reflet du gel
+      const cr = new THREE.Group()
+      cr.position.set(0, 1.72, -0.005); cr.rotation.x = -0.66; cr.scale.set(1.03, 1.12, 1.06)
+      corps.add(cr)
+      m(new THREE.SphereGeometry(0.172, 12, 5, 0, Math.PI * 2, 0, Math.PI / 2), mat(sk.cheveux, { rough: 0.4 }), 0, 0, 0, cr)
+      const reflet = mat(new THREE.Color(sk.cheveux).lerp(new THREE.Color(0xfff1d8), 0.12).getHex(), { rough: 0.3 })
+      for (const x of [-0.085, -0.03, 0.03, 0.085]) {
+        const s = m(new THREE.TorusGeometry(Math.sqrt(0.172 ** 2 - x * x) + 0.001, 0.0035, 3, 12, Math.PI), reflet, x, 0, 0, cr)
+        s.rotation.y = Math.PI / 2
+      }
+      break
+    }
     case 'heaume':
       m(new THREE.CylinderGeometry(0.185, 0.18, 0.3, 8), 0x9a9da2, 0, 1.73, 0)
       m(new THREE.SphereGeometry(0.185, 8, 3, 0, Math.PI * 2, 0, Math.PI / 2), 0x9a9da2, 0, 1.88, 0)
@@ -298,6 +407,7 @@ export function construirePerso(skinId: string, couleurJoueur: number, pseudo?: 
     m(new THREE.CylinderGeometry(0.035, 0.035, 0.08, 6), 0xb9bcc0, 0, 1.33, 0.28)
     m(new THREE.IcosahedronGeometry(0.028, 0), lueur(sk.pendentif), 0, 1.37, 0.285)
   }
+  if (sk.chaine) m(geoChaine(), metal(sk.chaine), 0, 0, 0)
 
   // volutes lumineuses qui montent autour du personnage
   const aura: THREE.Object3D[] = []
