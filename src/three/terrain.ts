@@ -3,7 +3,7 @@
  * et les outils pour tracer rues et chemins le long des bords des cases.
  */
 import * as THREE from 'three'
-import { RIVIERE, AFFLUENT, LARGEUR_RIVIERE, TAILLE_CASE, ESPACEMENT, horsVallee, type P } from '../logic/carte'
+import { RIVIERE, AFFLUENT, LARGEUR_RIVIERE, TAILLE_CASE, ESPACEMENT, horsFond, type P } from '../logic/carte'
 
 /** écart entre deux cases du plan */
 export const S = TAILLE_CASE
@@ -198,7 +198,7 @@ export function construirePont(longueur: number, largeur: number) {
 /* ── Relief : fond plat dans la vallée et les plaines, montée vers les montagnes ── */
 const lisse = (t: number) => { t = Math.max(0, Math.min(1, t)); return t * t * (3 - 2 * t) }
 /** d : distance au bord de la vallée, en cases (positive hors de la vallée) */
-export function hauteurSol(x: number, z: number, d = horsVallee([x / S, z / S])) {
+export function hauteurSol(x: number, z: number, d = horsFond([x / S, z / S])) {
   if (d <= 0) return 0
   const bosses = Math.sin(x * 0.07) * Math.cos(z * 0.06) * 2.2 + Math.sin(x * 0.021 + z * 0.03) * 3.5 + 1.5
   // les pentes montent vite dès le bord de la vallée : on se sent enclavé entre les montagnes
@@ -216,7 +216,7 @@ export function solMaillage(x: number, z: number) {
 /** direction (unitaire) qui descend vers le fond de la vallée, en x, z */
 export function versVallee(x: number, z: number): [number, number] {
   const e = 0.25, cx = x / S, cz = z / S
-  const gx = horsVallee([cx + e, cz]) - horsVallee([cx - e, cz]), gz = horsVallee([cx, cz + e]) - horsVallee([cx, cz - e])
+  const gx = horsFond([cx + e, cz]) - horsFond([cx - e, cz]), gz = horsFond([cx, cz + e]) - horsFond([cx, cz - e])
   const l = Math.hypot(gx, gz) || 1
   return [-gx / l, -gz / l]
 }

@@ -3,13 +3,15 @@ import { ref, computed } from 'vue'
 import { store, modifier } from '../logic/store'
 import { B, CATS, EMPL, RL, JAUGES, type Batiment, type CatKey, type ResKey, type JaugeKey } from '../data/catalogue'
 import { METIERS } from '../data/economie'
-import { statut, effCost, attente, previsionSaisons, emplOk, cnt, effetsDe, decrireEffet, lancerChantier, chantiers, dureeChantier, reqsDe, mainOeuvre, disponibles, estDefense, metierDe, artisansLibres, gisementsLibres, tirerQualite, lancer, fmt, texteRepousses, type Statut } from '../logic/regles'
+import { statut, effCost, attente, previsionSaisons, emplOk, cnt, effetsDe, decrireEffet, lancerChantier, chantiers, dureeChantier, reqsDe, mainOeuvre, disponibles, estDefense, metierDe, artisansLibres, gisementsLibres, tirerQualite, lancer, fmt, nbTxt, texteRepousses, type Statut } from '../logic/regles'
 import { dateMin } from '../logic/calendrier'
 import { dansEnceinte } from '../logic/plan'
 
 const mode = ref<'ok' | 'bientot' | 'tous'>('ok')
-/** le village et le monastère ont chacun leur onglet ; une recherche regarde dans les deux */
-const lieu = ref<'village' | 'monastere'>('village')
+/** le village, le monastère et l'avant-poste minier ont chacun leur onglet ; une recherche regarde partout */
+type Lieu = 'village' | 'monastere' | 'avant_poste'
+const lieu = ref<Lieu>('village')
+const lieuDe = (b: Batiment): Lieu => b.cat === 'monastere' || b.cat === 'avant_poste' ? b.cat : 'village'
 const cat = ref<'' | CatKey>('')
 const q = ref('')
 const autresEmpl = ref(false)
@@ -26,7 +28,7 @@ const mo = computed(() => mainOeuvre(v.value.etat))
 const libres = computed(() => gisementsLibres(v.value.etat))
 const choixGis = ref('')
 
-const ici = (b: Batiment) => !!q.value.trim() || (b.cat === 'monastere') === (lieu.value === 'monastere')
+const ici = (b: Batiment) => !!q.value.trim() || lieuDe(b) === lieu.value
 const base = computed(() => B.filter(b => b.cost && ici(b) && (autresEmpl.value || emplOk(v.value.etat, b))))
 const nbOk = computed(() => base.value.filter(b => st(b) === 'ok').length)
 const nbBientot = computed(() => base.value.filter(b => BIENTOT.includes(st(b))).length)
@@ -84,6 +86,7 @@ async function construire(b: Batiment, choisirPlace = false) {
       <div class="seg" role="group" aria-label="Lieu">
         <button type="button" :aria-pressed="lieu === 'village'" @click="lieu = 'village'">Village</button>
         <button type="button" :aria-pressed="lieu === 'monastere'" @click="lieu = 'monastere'">Monastère</button>
+        <button type="button" :aria-pressed="lieu === 'avant_poste'" @click="lieu = 'avant_poste'">Avant-poste</button>
       </div>
       <div class="seg" role="group" aria-label="Filtrer">
         <button type="button" :aria-pressed="mode === 'ok'" @click="mode = 'ok'">Constructible ({{ nbOk }})</button>
@@ -92,7 +95,7 @@ async function construire(b: Batiment, choisirPlace = false) {
       </div>
       <select v-if="lieu === 'village'" id="f-cat" v-model="cat" aria-label="Catégorie">
         <option value="">Toutes catégories</option>
-        <template v-for="(l, k) in CATS" :key="k"><option v-if="k !== 'monastere'" :value="k">{{ l }}</option></template>
+        <template v-for="(l, k) in CATS" :key="k"><option v-if="k !== 'monastere' && k !== 'avant_poste'" :value="k">{{ l }}</option></template>
       </select>
       <input id="f-q" v-model="q" type="search" placeholder="Chercher un bâtiment" aria-label="Chercher">
       <label class="muted chk"><input id="f-empl" v-model="autresEmpl" type="checkbox"> Autres emplacements</label>
@@ -108,7 +111,7 @@ async function construire(b: Batiment, choisirPlace = false) {
             <span v-if="c.enChantier" class="compte chantier" title="En construction">{{ c.enChantier > 1 ? c.enChantier + ' chantiers' : 'chantier' }}</span>
             <span v-if="c.nb" class="compte" title="Déjà construit">×{{ c.nb }}</span>
           </div>
-          <div class="meta">{{ CATS[b.cat] }}<template v-if="b.empl !== 'T'"> · {{ EMPL[b.empl] }}</template><template v-if="b.taille"> · <span title="Largeur × longueur (1 = la place d’une maison)">taille {{ b.taille[0] }} × {{ b.taille[1] }}</span></template></div>
+          <div class="meta">{{ CATS[b.cat] }}<template v-if="b.empl !== 'T'"> · {{ EMPL[b.empl] }}</template><template v-if="b.taille"> · <span title="Largeur × longueur (1 = la place d’une maison)">taille {{ nbTxt(b.taille[0]) }} × {{ nbTxt(b.taille[1]) }}</span></template></div>
           <div class="couts">
             <span v-for="x in c.couts" :key="x.k" class="cout" :class="{ non: x.manque, mod: x.modifie }" :title="`Vous avez ${x.a}`">
               <s v-if="x.modifie">{{ x.base }}</s> {{ x.val }} {{ RL[x.k].toLowerCase() }}<template v-if="x.manque"> ({{ x.a }})</template>

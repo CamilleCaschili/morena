@@ -51,12 +51,14 @@ export function distLigne(p: P, ligne: P[]) {
   for (let i = 1; i < ligne.length; i++) d = Math.min(d, distSegment(p, ligne[i - 1], ligne[i]))
   return d
 }
-/** distance au bord de la vallée : négative dedans, positive dehors */
-export function horsVallee(p: P) {
+/** distance au bord du polygone : négative dedans, positive dehors */
+function horsPolygone(p: P, poly: P[]) {
   let d = Infinity
-  for (let i = 0; i < VALLEE.length; i++) d = Math.min(d, distSegment(p, VALLEE[i], VALLEE[(i + 1) % VALLEE.length]))
-  return dansPolygone(p, VALLEE) ? -d : d
+  for (let i = 0; i < poly.length; i++) d = Math.min(d, distSegment(p, poly[i], poly[(i + 1) % poly.length]))
+  return dansPolygone(p, poly) ? -d : d
 }
+/** distance au bord de la vallée du village : négative dedans, positive dehors (le plan du village s'en sert) */
+export const horsVallee = (p: P) => horsPolygone(p, VALLEE)
 /** Deux palissades barrent la vallée d'un bord à l'autre : elles s'enfoncent dans les montagnes de chaque côté. */
 function bord(z: number, depart: number, sens: 1 | -1) {
   let x = depart
@@ -106,6 +108,21 @@ export const caseMonastere = (c: P) => domaine(c) && caseDehors(c) && !PARVIS.so
 /** case gardée pour le monastère : son domaine, son parvis et le chemin qui y mène le long de la rivière */
 export const caseGardee = ([i, j]: P) => domaine([i, j]) || (i === 2 && j >= 7 && j <= 10)
 
+/* ── Avant-poste minier : une clairière dans la montagne, au gisement d'or du MJ ──
+ * On y monte par une gorge qui suit l'affluent jusqu'à sa source, avec un sentier sur sa rive nord-ouest. */
+export const CLAIRIERE: P[] = [[7.2, -22.4], [10.2, -21.9], [12.9, -22.8], [14.3, -25.4], [13.9, -28.7], [11.8, -30.5], [8.6, -30.6], [6.3, -28.8], [5.8, -25.3]]
+/** fond de la gorge (ligne médiane) et sa demi-largeur, en cases */
+export const GORGE: P[] = [[2.4, -12.6], [3.1, -15.2], [4.3, -17.9], [6.4, -19.9], [8.4, -21.5], [9.4, -23]]
+const DEMI_GORGE = 1.3
+/** sentier de l'avant-poste : il quitte la route du nord et s'arrête à l'entrée de la clairière */
+export const CHEMIN_AVANT_POSTE: P[] = [[0.5, -13], [1.9, -14.6], [3.3, -17.4], [5.4, -19.6], [7.6, -21.4], [9.3, -23.4]]
+/** milieu du camp : les bâtiments de l'avant-poste lui tournent leur façade */
+export const CENTRE_AVANT_POSTE: P = [10, -26]
+/** distance au bord du fond plat (vallée, gorge et clairière) : le relief en 3D en dépend */
+export const horsFond = (p: P) => Math.min(horsVallee(p), distLigne(p, GORGE) - DEMI_GORGE, horsPolygone(p, CLAIRIERE))
+/** case de la clairière où l'on peut bâtir : à l'écart des pentes et du sentier */
+export const caseAvantPoste = (c: P) => horsPolygone(c, CLAIRIERE) < -0.6 && distLigne(c, CHEMIN_AVANT_POSTE) > 0.75
+
 /* ── Montagnes autour de la vallée ── */
 /** agrandissement de toute la carte (bâtiments compris, qui eux gardent leur taille) : de l'air entre les bâtiments */
 export const ESPACEMENT = 1.35
@@ -121,7 +138,7 @@ export const MONTAGNES: Montagne[] = (() => {
   for (let gx = -lim; gx <= lim; gx += pas) for (let gz = -lim; gz <= lim; gz += pas) {
     k++
     const x = gx + (alea(k) - 0.5) * pas, z = gz + (alea(k + 900) - 0.5) * pas
-    const d = horsVallee([x / T, z / T])
+    const d = horsFond([x / T, z / T])
     if (d < 1.6 || (d > 14 && alea(k + 55) < 0.55)) continue
     // les plus proches descendent jusqu'au fond de la vallée : mines et carrières s'y ouvrent au niveau du sol
     const r = Math.min((16 + alea(k + 7) * 18 + Math.min(d, 10) * 0.9) * F, Math.max(7 * F, (d - 0.1) * T))

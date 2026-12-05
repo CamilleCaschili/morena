@@ -10,6 +10,8 @@ import {
   appentis, jardinSimples, type Lot, type ModeleTerrain, type Rnd,
 } from './accessoires'
 import { MONASTERE, PIERRE } from './monastere'
+import { DECORATIONS, chantierDeco } from './decorations'
+import { AVANT_POSTE } from './avantposte'
 
 /* Un modèle propre à chaque bâtiment du catalogue. Les bâtiments sans entrée ici
    retombent sur le modèle générique de leur forme (batiments.ts).
@@ -2282,7 +2284,7 @@ export function construireBatiment(id: string, seed = 0, lot?: Lot): THREE.Group
   const b = BI[id]
   if (!b) return new THREE.Group()
   const rnd: Rnd = i => { const x = Math.sin(seed * 12.9898 + i * 78.233) * 43758.5453; return x - Math.floor(x) }
-  const t = lot && (MONASTERE[id] ?? TERRAINS[id] ?? TERRAINS_FORME[b.shape])
+  const t = lot && (MONASTERE[id] ?? AVANT_POSTE[id] ?? TERRAINS[id] ?? DECORATIONS[id] ?? TERRAINS_FORME[b.shape])
   if (lot && t) {
     const f = new Fab(seed)
     t(f, b.opt, rnd, lot)
@@ -2350,6 +2352,12 @@ export function construireChantier(id: string, seed = 0, lot?: Lot): THREE.Group
   const f = new Fab(seed)
   const rnd: Rnd = i => { const x = Math.sin(seed * 12.9898 + i * 78.233) * 43758.5453; return x - Math.floor(x) }
   const W = lot?.w ?? 3.5, D = lot?.d ?? 3.5
+  // décoration : un tout petit chantier, à sa taille
+  if (b?.shape === 'deco') {
+    chantierDeco(f, W - 0.2, D - 0.2)
+    fusionner(f.g)
+    return f.g
+  }
   f.sol(W, D, 0x7a6448)
   // piquets et cordeau qui délimitent l'emprise
   const px = W / 2 - 0.15, pz = D / 2 - 0.15

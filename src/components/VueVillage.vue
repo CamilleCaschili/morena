@@ -3,7 +3,7 @@ import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { store, demo, moi, modifier } from '../logic/store'
 import { rejoindreBalade, type Balade } from '../logic/balade'
 import { normOrdre, prevision, decrireProduction, effetsDe, decrireEffet, cnt, chantiers, detailProduction, nbTxt, jauges, texteRepousses, planDe, figer, nbReligieux } from '../logic/regles'
-import { placesLibres, cleInstance, memePlace, horsPlan, monastique, type Option, type Place, type Reperee } from '../logic/plan'
+import { placesLibres, cleInstance, memePlace, horsPlan, monastique, avantPoste, type Option, type Place, type Reperee } from '../logic/plan'
 import { saisonDe, dateMin, dateDe, nomMois, anDe, SAISONS, ORDRE_SAISONS, type Saison } from '../logic/calendrier'
 import { BI, CATS, RES, JAUGES, type CatKey, type JaugeKey } from '../data/catalogue'
 import { DORTOIRS, PAR_DORTOIR, type Religieux } from '../data/economie'
@@ -116,12 +116,13 @@ const habitantsVus = computed((): [number | null, number, number, number] => {
   return [pop == null ? null : Math.round(pop * k), Math.round(soldats.value * k), religieux('moines'), religieux('nonnes')]
 })
 watch(habitantsVus, (h, avant) => { if (h.some((x, i) => x !== avant[i])) scene?.setHabitants(...h) })
-/** le monastère est à l'écart du village : un bouton y mène (et en revient) */
+/** le monastère et l'avant-poste minier sont à l'écart du village : un bouton mène à chacun (et un autre en revient) */
 const monastere = computed(() => [...ordreVu.value, ...enChantier.value].some(monastique))
-const vue = ref<'ensemble' | 'monastere'>('ensemble')
-function changerVue() {
-  vue.value = vue.value === 'monastere' ? 'ensemble' : 'monastere'
-  scene?.cadrer(vue.value, true)
+const campMinier = computed(() => [...ordreVu.value, ...enChantier.value].some(avantPoste))
+const vue = ref<'ensemble' | 'monastere' | 'avant_poste'>('ensemble')
+function changerVue(lieu: 'ensemble' | 'monastere' | 'avant_poste') {
+  vue.value = lieu
+  scene?.cadrer(lieu, true)
 }
 
 /* ── Photo du village, à garder ou à partager ── */
@@ -349,7 +350,9 @@ function montrer(id: string) {
           <option value="basse">Graphismes : basse</option>
         </select>
         <button class="btn small" type="button" @click="basculerNuit">{{ nuit ? 'Voir de jour' : 'Voir de nuit' }}</button>
-        <button v-if="mode === 'maquette' && monastere" class="btn small" type="button" @click="changerVue">{{ vue === 'monastere' ? 'Vue d’ensemble' : 'Voir le monastère' }}</button>
+        <button v-if="mode === 'maquette' && vue !== 'ensemble'" class="btn small" type="button" @click="changerVue('ensemble')">Vue d’ensemble</button>
+        <button v-if="mode === 'maquette' && monastere && vue !== 'monastere'" class="btn small" type="button" @click="changerVue('monastere')">Voir le monastère</button>
+        <button v-if="mode === 'maquette' && campMinier && vue !== 'avant_poste'" class="btn small" type="button" @click="changerVue('avant_poste')">Voir l’avant-poste</button>
         <button v-if="mode === 'maquette' && ordre.length > 1" class="btn small" type="button" :aria-pressed="histoire != null" @click="histoire == null ? ouvrirHistoire() : fermerHistoire()">Histoire du village</button>
         <button class="btn small" type="button" :disabled="photoEnCours || !!erreur3d" @click="photographier">{{ photoEnCours ? 'Photo…' : 'Photo' }}</button>
         <button class="btn small" type="button" :aria-pressed="pleinEcran" @click="basculerPleinEcran">{{ pleinEcran ? 'Quitter le plein écran' : 'Plein écran' }}</button>

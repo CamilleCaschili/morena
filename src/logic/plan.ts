@@ -4,15 +4,17 @@
  * une case fait 2 × 2 unités :
  * - 1 × 1 (maisons, puits, étal…) : un quart de case, jusqu'à 4 par case ;
  * - 1 × 2 ou 2 × 1 (médecin, herboristerie…) : une moitié de case, 2 par case ;
+ * - décorations (½ × ½ ou moins : bancs, pots, topiaires…) : un seizième de case, jusqu'à 16 par case, en petit jardin ;
  * - plus grand : un bloc de plusieurs cases (arrondi à la case), sans rue au milieu, tourné ou non d'un quart de tour.
  * Le cœur (maisons, ateliers, commerces) occupe les rangées entre les deux palissades, autour de la place ;
  * la production a chacune son coin : vignes au vignoble, cultures et bêtes aux champs du sud-ouest,
  * mines et carrières creusées dans la montagne, bois et pierre au nord.
- * Le monastère a son domaine au sud-est, dessiné comme une vraie abbaye (voir ABBATIAL).
+ * Le monastère a son domaine au sud-est, dessiné comme une vraie abbaye (voir ABBATIAL) ;
+ * l'avant-poste minier a sa clairière dans la montagne, au nord-est, au gisement d'or (voir CAMP).
  * La place choisie par les joueurs est gardée dans l'état du village (places, ou chantier.place).
  */
 import { BI, type Shape } from '../data/catalogue'
-import { caseCoeur, caseDehors, caseVignoble, casePiedMont, caseRiviere, caseMonastere, caseGardee, dansAbbaye, CASE_ERMITAGE, horsVallee, PALISSADES, SITES, type P } from './carte'
+import { caseCoeur, caseDehors, caseVignoble, casePiedMont, caseRiviere, caseMonastere, caseGardee, caseAvantPoste, dansAbbaye, CASE_ERMITAGE, CENTRE_AVANT_POSTE, horsVallee, PALISSADES, SITES, type P } from './carte'
 
 export type Case = [number, number]
 /** place enregistrée : case du bâtiment (coin nord-ouest de son bloc) et, en 3e, 1 s'il est tourné d'un quart de tour */
@@ -25,14 +27,15 @@ const IDS_EXT = ['elevage', 'elevage_ext', 'silos', 'moulin_vent', 'moulin_eau',
 
 export const dansEnceinte = (id: string) => !!BI[id] && ENCEINTE.includes(BI[id].shape)
 export const monastique = (id: string) => BI[id]?.cat === 'monastere'
-export const exterieur = (id: string) => { const b = BI[id]; return !!b && (monastique(id) || FORMES_EXT.includes(b.shape) || IDS_EXT.includes(b.id)) }
+export const avantPoste = (id: string) => BI[id]?.cat === 'avant_poste'
+export const exterieur = (id: string) => { const b = BI[id]; return !!b && (monastique(id) || avantPoste(id) || FORMES_EXT.includes(b.shape) || IDS_EXT.includes(b.id)) }
 /** mines et carrières : creusées dans la montagne, au pied des pentes */
 export const dansLaRoche = (id: string) => BI[id]?.shape === 'mine' || BI[id]?.shape === 'carriere'
 /** pas de place sur le plan : l'enceinte (des lignes d'une montagne à l'autre) et les routes (ce sont les rues elles-mêmes) */
 export const horsPlan = (id: string) => !BI[id] || dansEnceinte(id) || !BI[id].taille
 
 /* ── Emprise d'un bâtiment, d'après sa taille ── */
-export type Genre = 'quart' | 'demi' | 'bloc'
+export type Genre = 'deco' | 'quart' | 'demi' | 'bloc'
 export interface Emprise {
   genre: Genre
   /** taille du tableur, en unités : W le long de la façade, L en profondeur */
@@ -43,12 +46,17 @@ export interface Emprise {
 export function empriseDe(id: string): Emprise | null {
   if (horsPlan(id)) return null
   const [W, L] = BI[id].taille!
+  if (W <= 0.5 && L <= 0.5) return { genre: 'deco', W, L, cw: 1, cl: 1 }
   if (W * L <= 1) return { genre: 'quart', W, L, cw: 1, cl: 1 }
   if (W * L <= 2) return { genre: 'demi', W, L, cw: 1, cl: 1 }
   return { genre: 'bloc', W, L, cw: Math.ceil(W / 2), cl: Math.ceil(L / 2) }
 }
 /** bâtiments par case partagée */
-const CAP: Record<Genre, number> = { quart: 4, demi: 2, bloc: 1 }
+const CAP: Record<Genre, number> = { deco: 16, quart: 4, demi: 2, bloc: 1 }
+export const estDeco = (id: string) => empriseDe(id)?.genre === 'deco'
+/** jardin de décorations : place (colonne, rangée) de la n-ième dans sa case, en grille 4 × 4 ;
+ * les premières au milieu, puis le tour, les coins en dernier */
+const JARDIN: [number, number][] = [[1, 1], [2, 2], [2, 1], [1, 2], [1, 0], [2, 3], [0, 1], [3, 2], [2, 0], [1, 3], [3, 1], [0, 2], [0, 0], [3, 3], [3, 0], [0, 3]]
 
 export const anneau = ([i, j]: Case) => Math.max(Math.abs(i), Math.abs(j))
 export const cleCase = ([i, j]: Case) => i + ',' + j
@@ -82,6 +90,7 @@ export function casesDe(x: { id: string; c: Case | null; o: number }): Case[] {
 
 /** où chaque bâtiment de production préfère s'installer ; res : minerai du gisement d'une mine */
 function attrait(id: string, res?: string): { p: P; vigne?: boolean } {
+  if (avantPoste(id)) return { p: CAMP_PREFERE[id] ?? CENTRE_AVANT_POSTE }
   const s = BI[id]?.shape
   if (s === 'vigne' || s === 'verger') return { p: [-7.2, 0.6], vigne: true }
   if (id === 'elevage' || id === 'elevage_ext') return { p: [-7, 12] }
@@ -94,6 +103,24 @@ function attrait(id: string, res?: string): { p: P; vigne?: boolean } {
   if (id === 'chasseurs' || id === 'trappeurs') return { p: [6, -9] }
   if (s === 'camp' || ['charbonniere', 'scierie', 'scierie_ind'].includes(id)) return { p: [-5, -12] }
   return { p: [-4, 10] }
+}
+
+/* ── Plan de l'avant-poste minier ──
+ *          7    8    9   10   11   12   13
+ *  −29         champ.  mine      outils
+ *  −28   tentes        mine      dépôt
+ *  −27   tentes                  dépôt
+ *  −26   maisons      feu   auberge   réserve
+ *  −25   maisons            auberge   chasse
+ *  −24        tour      puits infirm. infirm.
+ * La mine s'adosse à la pente nord, au gisement ; on entre au sud, par la gorge. */
+/** blocs des grands bâtiments (coin nord-ouest) : les autres évitent de s'y mettre tant qu'ils ne sont pas bâtis */
+const CAMP_BLOCS: Record<string, Case> = { mine_or: [10, -29], campement: [7, -28], depot_ap: [12, -28], auberge_ap: [11, -26] }
+/** point visé par chaque bâtiment du camp (les grands : le milieu de leur bloc) */
+const CAMP_PREFERE: Record<string, P> = {
+  mine_or: [10.5, -28.5], campement: [7.5, -27.5], depot_ap: [12.5, -27.5], auberge_ap: [11.5, -25.5],
+  ferme_champignons: [9, -29], outils_minage: [12, -29], reserve_vivres: [13, -26], camp_chasse: [13, -25],
+  infirmerie_ap: [12, -24], puits_source: [10, -24], tour_ap: [8, -24], feu_camp: CENTRE_AVANT_POSTE, maison_ap: [8, -25.5],
 }
 
 /* ── Plan de l'abbaye ──
@@ -141,11 +168,16 @@ const DEHORS_LIBRE_S = new Set(DEHORS_LIBRE.map(cleCase))
 const MONASTERE: Case[] = [...ZONE.filter(c => caseMonastere(c)), CASE_ERMITAGE]
 const MONASTERE_S = new Set(MONASTERE.map(cleCase))
 const GARDEE_S = new Set(ZONE.filter(c => caseGardee(c)).map(cleCase))
+/** clairière de l'avant-poste minier, dans la montagne (hors de la zone du village) */
+const CAMP: Case[] = []
+for (let i = 4; i <= 16; i++) for (let j = -33; j <= -19; j++) if (caseAvantPoste([i, j])) CAMP.push([i, j])
+const CAMP_S = new Set(CAMP.map(cleCase))
 const estPente = (c: Case) => c[0] === CASE_ERMITAGE[0] && c[1] === CASE_ERMITAGE[1]
 
 /** La carte permet-elle ce bâtiment sur cette case ? (pour une mine ou une carrière : la case de son entrée) */
 export function casePermise(id: string, c: Case) {
   const k = cleCase(c)
+  if (avantPoste(id)) return CAMP_S.has(k)
   if (monastique(id)) return MONASTERE_S.has(k) && (id === 'ermitage' || !estPente(c))
   if (dansLaRoche(id)) return PIED_S.has(k)
   if (exterieur(id)) return DEHORS_S.has(k) && (!VIGNE_S.has(k) || attrait(id).vigne === true)
@@ -184,7 +216,7 @@ interface Regle {
 function regleDe(id: string, roche: Case[] = [], nouveau = false): Regle {
   // (une mine sans place au pied des montagnes, ou un bâtiment du monastère sans place dans son domaine,
   // a pu être mis sur un terrain ordinaire : sa place reste valable)
-  const ailleurs = !nouveau && (dansLaRoche(id) || monastique(id))
+  const ailleurs = !nouveau && (dansLaRoche(id) || monastique(id) || avantPoste(id))
   return {
     permise: c => (casePermise(id, c) && !(nouveau && !monastique(id) && GARDEE_S.has(cleCase(c)))) || (ailleurs && DEHORS_LIBRE_S.has(cleCase(c))),
     rues: !exterieur(id), roche,
@@ -246,6 +278,12 @@ function placeAbbaye(contenu: Contenu, id: string, poses: Set<string>): { c: Cas
   return chercher(contenu, id, MONASTERE, vise, r, cs => 30 * cs.filter(c => prevues.has(cleCase(c))).length)
 }
 
+/** Place d'un bâtiment de l'avant-poste : au plus près de son point, en laissant libres les blocs des grands bâtiments à venir. */
+function placeCamp(contenu: Contenu, id: string, poses: Set<string>): { c: Case; o: number } | null {
+  const prevues = new Set(Object.entries(CAMP_BLOCS).filter(([k]) => k !== id && !poses.has(k)).flatMap(([k, c]) => casesDe({ id: k, c, o: 0 }).map(cleCase)))
+  return chercher(contenu, id, CAMP, attrait(id).p, regleDe(id, [], true), cs => 30 * cs.filter(c => prevues.has(cleCase(c))).length)
+}
+
 function prendre(contenu: Contenu, x: Cible, c: Case, o: number) {
   const e = empriseDe(x.id)!
   x.c = c; x.o = orientations(x.id).includes(o) ? o : 0; x.coeur = COEUR.has(cleCase(c))
@@ -302,7 +340,9 @@ export function calculerPlan(ordre: string[], places: Record<string, Place> = {}
   for (const { x, res } of prod) {
     const a = attrait(x.id, res)
     const vigne = a.vigne ? (cs: Case[]) => -20 * cs.filter(c => VIGNE_S.has(cleCase(c))).length / cs.length : undefined
-    let p = monastique(x.id) ? placeAbbaye(contenu, x.id, new Set([...bat, ...ch].filter(y => y.c).map(y => y.id)))
+    const poses = () => new Set([...bat, ...ch].filter(y => y.c).map(y => y.id))
+    let p = monastique(x.id) ? placeAbbaye(contenu, x.id, poses())
+      : avantPoste(x.id) ? placeCamp(contenu, x.id, poses())
       : chercher(contenu, x.id, dansLaRoche(x.id) ? PIED : DEHORS, a.p, regleDe(x.id, roche(), true), vigne)
     // plus de place dans son coin (pied des montagnes, vignoble…) : un terrain ordinaire hors des murs
     if (!p) p = chercher(contenu, x.id, DEHORS_LIBRE, a.p, regleDehors)
@@ -330,7 +370,7 @@ export function placesLibres(p: Plan, id: string, sans?: Reperee): Option[] {
   }
   const roche = [...p.bat, ...p.chantiers].filter(x => x !== moi && x.c && dansLaRoche(x.id)).map(x => x.c!)
   const r = regleDe(id, roche, true), out: Option[] = []
-  for (const c of monastique(id) ? MONASTERE : dansLaRoche(id) ? PIED : exterieur(id) ? DEHORS : SPIRALE) for (const o of orientations(id)) {
+  for (const c of avantPoste(id) ? CAMP : monastique(id) ? MONASTERE : dansLaRoche(id) ? PIED : exterieur(id) ? DEHORS : SPIRALE) for (const o of orientations(id)) {
     const cs = essai(contenu, id, c, o, r)
     if (cs) out.push({ c, o, cases: cs })
   }
@@ -375,25 +415,33 @@ function versPlace(cx: number, cz: number, choix: number[]) {
 }
 export function terrainDe(x: { id: string; c: Case; o: number; s: number; coeur: boolean }): Terrain {
   const e = empriseDe(x.id)!, [i, j] = x.c, r = x.coeur
+  // les petits bâtiments de l'avant-poste regardent le milieu du camp, ceux du village la place
+  const [cx, cz] = avantPoste(x.id) ? CENTRE_AVANT_POSTE : [0, 0]
   if (e.genre === 'bloc') {
     const cs = casesDe(x)
     const x0 = Math.min(...cs.map(c => c[0])) - 0.5, x1 = Math.max(...cs.map(c => c[0])) + 0.5
     const z0 = Math.min(...cs.map(c => c[1])) - 0.5, z1 = Math.max(...cs.map(c => c[1])) + 0.5
-    const [vx, vz] = monastique(x.id) ? MILIEU_PARVIS : [0, 0]
+    const [vx, vz] = avantPoste(x.id) ? CENTRE_AVANT_POSTE : monastique(x.id) ? MILIEU_PARVIS : [0, 0]
     const theta = versPlace((x0 + x1) / 2 - vx, (z0 + z1) / 2 - vz, x.o ? [Math.PI / 2, -Math.PI / 2] : [0, Math.PI])
     return { x0, x1, z0, z1, theta, rues: [r, r, r, r] }
   }
   // l'ermitage, sur sa terrasse au bas de la pente, regarde la vallée
   if (estPente(x.c)) return { x0: i - 0.55, x1: i - 0.05, z0: j - 0.5, z1: j, theta: -Math.PI / 2, rues: [false, false, false, false] }
+  if (e.genre === 'deco') {
+    // un seizième de la case ; tournée vers le milieu du jardin (les bancs regardent l'intérieur)
+    const [a, b] = JARDIN[x.s % 16], x0 = i - 0.5 + a * 0.25, z0 = j - 0.5 + b * 0.25, dx = a - 1.5, dz = b - 1.5
+    const theta = Math.abs(dx) > Math.abs(dz) || (Math.abs(dx) === Math.abs(dz) && (a + b) % 2 === 0) ? (dx > 0 ? -Math.PI / 2 : Math.PI / 2) : (dz > 0 ? Math.PI : 0)
+    return { x0, x1: x0 + 0.25, z0, z1: z0 + 0.25, theta, rues: [r && a === 0, r && a === 3, r && b === 0, r && b === 3] }
+  }
   if (e.genre === 'quart') {
     // la maison regarde la rue d'un des deux côtés extérieurs de son quart, celui qui est le plus tourné vers la place
     const sx = x.s % 2 ? 1 : -1, sz = x.s < 2 ? -1 : 1
     const x0 = sx < 0 ? i - 0.5 : i, z0 = sz < 0 ? j - 0.5 : j
-    const theta = versPlace(i + sx * 0.25, j + sz * 0.25, [sx > 0 ? Math.PI / 2 : -Math.PI / 2, sz > 0 ? 0 : Math.PI])
+    const theta = versPlace(i + sx * 0.25 - cx, j + sz * 0.25 - cz, [sx > 0 ? Math.PI / 2 : -Math.PI / 2, sz > 0 ? 0 : Math.PI])
     return { x0, x1: x0 + 0.5, z0, z1: z0 + 0.5, theta, rues: [r && sx < 0, r && sx > 0, r && sz < 0, r && sz > 0] }
   }
   // moitié ouest ou est de la case : en profondeur, façade au nord ou au sud ; en largeur, façade sur la rue de côté
   const sx = x.s ? 1 : -1, x0 = sx < 0 ? i - 0.5 : i
-  const theta = e.W <= e.L ? versPlace(i + sx * 0.25, j, [0, Math.PI]) : (sx > 0 ? Math.PI / 2 : -Math.PI / 2)
+  const theta = e.W <= e.L ? versPlace(i + sx * 0.25 - cx, j - cz, [0, Math.PI]) : (sx > 0 ? Math.PI / 2 : -Math.PI / 2)
   return { x0, x1: x0 + 0.5, z0: j - 0.5, z1: j + 0.5, theta, rues: [r && sx < 0, r && sx > 0, r, r] }
 }

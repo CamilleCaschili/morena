@@ -189,12 +189,18 @@ export const REGLES_TABLEUR: Regle[] = [
   p('t_champ_navet', 'champ_navet', 'navet', 1, 20),
   p('t_refectoire', 'refectoire', 'nourriture', 1, 20),
   p('t_distillerie', 'distillerie', 'spiritueux', 1, 10),
+  // avant-poste minier : la mine d'or dépend de la qualité du gisement (1d2 à 1d10), que le MJ précise dans les Règles
+  { id: 't_mine_or', bat: 'mine_or', res: 'minerai_or', sens: 1, mode: 'de', n: null, faces: 2 },
+  p('t_ferme_champignons', 'ferme_champignons', 'nourriture', 1, 20),
+  p('t_camp_chasse', 'camp_chasse', 'nourriture', 1, 20),
+  p('t_auberge_ap', 'auberge_ap', 'nourriture', 1, 20),
 ]
 /** version du tableur ; les règles d'un village plus ancien sont complétées à la lecture (voir completerRegles) */
-export const VERSION_TABLEUR = 2
-/** règles ajoutées par chaque version (2 : le monastère) */
+export const VERSION_TABLEUR = 3
+/** règles ajoutées par chaque version (2 : le monastère ; 3 : l'avant-poste minier) */
 export const AJOUTS_TABLEUR: Record<number, string[]> = {
   2: ['t_ferme_baies', 't_ferme_herbes', 't_champ_chou', 't_champ_navet', 't_refectoire', 't_distillerie'],
+  3: ['t_mine_or', 't_ferme_champignons', 't_camp_chasse', 't_auberge_ap'],
 }
 export const EFFETS_TABLEUR: Effet[] = [
   { id: 't_scierie', bat: 'scierie', type: 'cout', sens: -1, val: 10, unit: 'palier', res: 'bois', cible: 'tous', note: '' },

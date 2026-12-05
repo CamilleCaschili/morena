@@ -6,12 +6,12 @@ export type ResKey =
   | 'biere' | 'vin' | 'spiritueux'
   | 'chou' | 'navet' | 'herbes' | 'repas'
   | 'arme_fer' | 'arme_acier' | 'armure_cuir' | 'armure_fer' | 'armure_acier'
-export type CatKey = 'base' | 'sante' | 'commerce' | 'industrie' | 'agri' | 'monastere' | 'defense' | 'loisirs' | 'special'
+export type CatKey = 'base' | 'sante' | 'commerce' | 'industrie' | 'agri' | 'monastere' | 'avant_poste' | 'defense' | 'loisirs' | 'special' | 'deco'
 export type EmplKey = 'T' | 'M' | 'F' | 'P' | 'E' | 'C' | 'V' | 'PE'
 export type Shape =
   | 'maison' | 'atelier' | 'grand' | 'grange' | 'tour' | 'chapelle' | 'puits' | 'champ' | 'verger' | 'vigne'
   | 'ruches' | 'camp' | 'mine' | 'carriere' | 'place' | 'route' | 'fosse' | 'palissade' | 'mur' | 'porte'
-  | 'etal' | 'arene' | 'stele' | 'sanctuaire' | 'moulin'
+  | 'etal' | 'arene' | 'stele' | 'sanctuaire' | 'moulin' | 'deco'
 export interface ShapeOpt { mat?: 'bois' | 'pierre' | 'enduit' | 'sombre'; roof?: 'rouge' | 'ardoise' | 'chaume' | 'vert' | 'bleu'; big?: boolean; cabin?: boolean; flowers?: boolean }
 /** Prospérité, Cohésion, Sécurité */
 export type JaugeKey = 'pro' | 'coh' | 'sec'
@@ -49,7 +49,8 @@ const COSTK: ResKey[] = ['bois', 'pierre', 'pt', 'nourriture', 'metal', 'tissu']
 
 export const CATS: Record<CatKey, string> = {
   base: 'Bâtiments de base', sante: 'Services & santé', commerce: 'Commerces', industrie: 'Industries & artisanat',
-  agri: 'Agriculture', monastere: 'Monastère', defense: 'Défenses', loisirs: 'Loisirs & culture', special: 'Spécifique emplacement',
+  agri: 'Agriculture', monastere: 'Monastère', avant_poste: 'Avant-poste minier', defense: 'Défenses', loisirs: 'Loisirs & culture', special: 'Spécifique emplacement',
+  deco: 'Décoration',
 }
 export const EMPL: Record<EmplKey, string> = {
   T: 'Tous', M: 'Montagne', F: 'Lisière de forêt', P: 'Plaine', E: 'Bord de mer', C: 'Croisement de routes',
@@ -61,6 +62,8 @@ export const JAUGES: Record<JaugeKey, string> = { pro: 'Prospérité', coh: 'Coh
 // id, nom, catégorie, emplacement, coût [bois, pierre, pierre taillée, nourriture, fer forgé, tissu], main-d'œuvre,
 // prérequis ('a,b' = a ET b, 'a|b' = a OU b), forme 3D, options 3D, effet, jauges [prospérité, cohésion, sécurité]
 type Raw = [string, string, CatKey, EmplKey, number[] | null, number, string, Shape, ShapeOpt, string, number[]?]
+/** effet des décorations (« — » dans le tableur) */
+const DECO = 'Embellit le village (pas d\'effet de jeu)'
 const RAW: Raw[] = [
 ['puits','Puits','base','T',[5,15,0,0,0,0],0,'','puits',{},'+1 Prospérité ; évite une crise de sécheresse',[1,0,0]],
 ['conseil','Maison commune / conseil','base','T',[25,18,0,0,0,0],0,'','grand',{mat:'pierre',roof:'bleu'},'Débloque un vote officiel des survivants sur les décisions futures ; loge jusqu\'à 60 villageois'],
@@ -171,6 +174,49 @@ const RAW: Raw[] = [
 ['moulin_eau','Moulin à eau','agri','PE',[20,15,0,0,0,0],3,'','moulin',{},'+2 Nourriture par tour automatique (plus efficace que le Moulin classique) ; nécessite un cours d\'eau à proximité'],
 ['mine_fer','Mine de fer','special','M',null,0,'','mine',{},'Gisement déjà exploité au début de la partie'],
 ['mine_precieuse','Mine précieuse','special','M',null,0,'','mine',{},'Gisement déjà exploité au début de la partie'],
+// avant-poste minier : dans la montagne, au gisement d'or dessiné par le MJ (voir carte.ts)
+['mine_or','Mine d\'or','avant_poste','M',[0,25,10,0,15,0],5,'','grand',{},'Produit du minerai d\'or selon la qualité du gisement : de 1d2 (qualité 1) à 1d10 (qualité 5), à préciser dans l\'onglet Règles ; nécessite des outils de minage'],
+['campement','Campement de tentes','avant_poste','M',[5,0,0,5,0,20],2,'','camp',{},'Loge jusqu\'à 10 hommes ; −1 Cohésion (inconfort) ; structure provisoire, remplacée par la Maison en pierre',[0,-1,0]],
+['depot_ap','Dépôt de ressources','avant_poste','M',[15,20,0,0,8,0],3,'campement','grange',{mat:'bois',roof:'ardoise'},'Stocke le minerai'],
+['outils_minage','Fabricant d\'outils de minage','avant_poste','M',[10,15,0,0,25,0],3,'forge','atelier',{mat:'pierre',roof:'ardoise'},'Produit et répare les outils de minage ; sans lui, le rendement de la mine est réduit de moitié'],
+['ferme_champignons','Ferme à champignons','avant_poste','M',[10,10,0,5,0,0],2,'mine_or','atelier',{mat:'pierre',roof:'ardoise'},'Produit 1d20 Nourriture par tour, même en hiver (pousse dans les galeries obscures) ; fonctionne toute l\'année'],
+['camp_chasse','Camp de chasse','avant_poste','M',[25,0,0,12,0,8],3,'','camp',{cabin:true},'Produit 1d20 Nourriture par tour, même en hiver ; fonctionne toute l\'année'],
+['puits_source','Puits de source','avant_poste','M',[5,15,0,0,5,0],2,'','puits',{},'+1 Cohésion ; évite une crise de sécheresse ; en hiver, risque de gel (événement possible)',[0,1,0]],
+['reserve_vivres','Réserve de vivres','avant_poste','M',[20,15,0,10,0,0],2,'campement','grange',{mat:'pierre',roof:'ardoise'},'Stocke la Nourriture ; indispensable en hiver, quand les routes sont coupées'],
+['feu_camp','Feu de camp permanent','avant_poste','M',[10,8,0,0,5,0],1,'','camp',{},'+1 Cohésion (chaleur, moral, point de ralliement) ; réduit les malus hivernaux sur les hommes',[0,1,0]],
+['infirmerie_ap','Infirmerie de campagne','avant_poste','M',[15,10,0,5,0,10],2,'puits_source','grand',{mat:'bois',roof:'ardoise'},'+1 Cohésion ; réduit l\'impact des accidents miniers et des crises sanitaires',[0,1,0]],
+['tour_ap','Tour de guet de l\'avant-poste','avant_poste','M',[10,20,10,0,8,0],3,'campement','tour',{mat:'pierre',roof:'ardoise'},'+2 Sécurité (avantage de l\'altitude, vue dégagée)',[0,0,2]],
+['maison_ap','Maison en pierre de l\'avant-poste','avant_poste','M',[5,25,10,0,0,5],3,'depot_ap','maison',{mat:'pierre',roof:'ardoise'},'+1 Cohésion, +1 Sécurité ; loge jusqu\'à 8 hommes ; remplace le Campement de tentes',[0,1,1]],
+['auberge_ap','Auberge de montagne','avant_poste','M',[20,25,10,15,5,15],4,'maison_ap,puits_source,ferme_champignons,camp_chasse','grand',{mat:'pierre',roof:'ardoise'},'+2 Cohésion, +1 Prospérité ; produit 1d20 Nourriture par tour, même en hiver',[1,2,0]],
+// décorations : petites, elles se regroupent en jardins au cœur du village (voir plan.ts)
+['arche_pergola','Arche pergola','deco','T',[8,0,0,0,5,0],1,'menuisier','deco',{},DECO],
+['arche_florale','Arche florale','deco','T',[6,0,0,2,0,0],1,'horticulteur','deco',{},DECO],
+['pot_fleur','Pot de fleur','deco','T',[2,0,0,1,0,0],0,'','deco',{},DECO],
+['rosier','Rosier','deco','T',[0,0,0,2,0,0],0,'horticulteur','deco',{},DECO],
+['jardiniere','Jardinière de fleur','deco','T',[5,0,0,2,0,0],1,'','deco',{},DECO],
+['pilier','Pilier','deco','T',[0,8,5,0,0,0],1,'maconnerie','deco',{},DECO],
+['jardiniere_arbre','Jardinière à arbre','deco','T',[8,5,0,3,0,0],1,'horticulteur','deco',{},DECO],
+['tabouret','Tabouret','deco','T',[3,0,0,0,0,0],0,'menuisier','deco',{},DECO],
+['banc_bois','Banc en bois simple','deco','T',[6,0,0,0,0,0],1,'menuisier','deco',{},DECO],
+['banc_bois_double','Banc en bois double','deco','T',[10,0,0,0,0,0],1,'menuisier','deco',{},DECO],
+['panneau','Panneau d\'indication','deco','T',[5,0,0,0,3,0],1,'','deco',{},DECO],
+['banniere','Bannière sur pied','deco','T',[5,0,0,0,3,5],1,'','deco',{},DECO],
+['arche_pierre','Arche de pierre','deco','T',[0,10,8,0,0,0],2,'maconnerie','deco',{},DECO],
+['brasero','Brasero','deco','T',[0,5,0,0,8,0],1,'forge','deco',{},DECO],
+['cypres','Cyprès','deco','T',[0,0,0,2,0,0],0,'','deco',{},DECO],
+['topiaire','Topiaire','deco','T',[0,0,0,2,0,0],1,'horticulteur','deco',{},DECO],
+['topiaire_ronde','Topiaire ronde','deco','T',[0,0,0,2,0,0],1,'horticulteur','deco',{},DECO],
+['topiaire_ovale','Topiaire ovale','deco','T',[0,0,0,2,0,0],1,'horticulteur','deco',{},DECO],
+['tonneaux','Tonneaux de provisions','deco','T',[5,0,0,0,3,0],0,'tonnelier','deco',{},DECO],
+['fontaine_petite','Petite fontaine','deco','T',[0,10,5,0,5,0],2,'puits','deco',{},DECO],
+['fontaine_moyenne','Fontaine moyenne','deco','T',[0,18,10,0,8,0],3,'puits','deco',{},DECO],
+['fontaine_grande','Grande fontaine','deco','T',[0,28,20,0,12,0],4,'puits,place','deco',{},DECO],
+['lampadaire','Lampadaire simple','deco','T',[5,0,0,0,8,0],1,'forge','deco',{},DECO],
+['lampadaire_double','Lampadaire double','deco','T',[8,0,0,0,12,0],1,'forge','deco',{},DECO],
+['banc_pierre','Banc en pierre taillée simple','deco','T',[0,8,6,0,0,0],1,'tailleur','deco',{},DECO],
+['banc_pierre_double','Banc en pierre taillée double','deco','T',[0,12,10,0,0,0],1,'tailleur','deco',{},DECO],
+['cloture','Clôture','deco','T',[8,0,0,0,3,0],1,'','deco',{},DECO],
+['cloture_corde','Clôture en corde','deco','T',[3,0,0,0,0,3],0,'','deco',{},DECO],
 ]
 
 /** Taille de chaque bâtiment (colonnes Largeur et Longueur du tableur) : largeur le long de la façade, longueur
@@ -197,6 +243,17 @@ const TAILLES: Record<string, [number, number]> = {
   grange_mon: [4, 4], cuisine_mon: [2, 3], refectoire: [3, 3], hospice: [3, 4], distillerie: [3, 3], chai: [3, 3],
   // gisements déjà exploités au début de la partie : la taille d'une Mine
   mine_fer: [4, 4], mine_precieuse: [4, 4],
+  // avant-poste minier
+  mine_or: [4, 4], campement: [3, 3], depot_ap: [3, 3], outils_minage: [2, 2], ferme_champignons: [2, 2], camp_chasse: [2, 2],
+  puits_source: [1, 1], reserve_vivres: [2, 2], feu_camp: [1, 1], infirmerie_ap: [2, 2], tour_ap: [1, 1], maison_ap: [2, 2], auberge_ap: [3, 4],
+  // décorations
+  arche_pergola: [0.25, 0.25], arche_florale: [0.25, 0.25], pot_fleur: [0.25, 0.25], rosier: [0.25, 0.25], jardiniere: [0.25, 0.25],
+  pilier: [0.25, 0.25], jardiniere_arbre: [0.25, 0.25], tabouret: [0.25, 0.25], banc_bois: [0.25, 0.25], banc_bois_double: [0.25, 0.25],
+  panneau: [0.25, 0.25], banniere: [0.25, 0.25], arche_pierre: [0.25, 0.25], brasero: [0.25, 0.25], cypres: [0.25, 0.25],
+  topiaire: [0.25, 0.25], topiaire_ronde: [0.25, 0.25], topiaire_ovale: [0.25, 0.25], tonneaux: [0.25, 0.25],
+  fontaine_petite: [0.25, 0.25], fontaine_moyenne: [0.5, 0.5], fontaine_grande: [1, 1],
+  lampadaire: [0.25, 0.25], lampadaire_double: [0.25, 0.25], banc_pierre: [0.25, 0.25], banc_pierre_double: [0.25, 0.25],
+  cloture: [0.25, 0.25], cloture_corde: [0.25, 0.25],
 }
 
 export const B: Batiment[] = RAW.map(([id, nom, cat, empl, c, mo, req, shape, opt, effet, j]) => ({
