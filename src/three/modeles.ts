@@ -2212,9 +2212,11 @@ function ajuster(g: THREE.Group, b: { id: string; cat: string; shape: string; op
 
 /** Modèle du bâtiment `id` : dédié s'il existe, sinon modèle générique de sa forme.
  * lot : terrain qu'il occupe (en unités du modèle) ; sans terrain, le modèle à sa taille habituelle. */
-export function construireBatiment(id: string, seed = 0, lot?: Lot): THREE.Group {
-  const b = BI[id]
-  if (!b) return new THREE.Group()
+/** opt : options qui s'ajoutent à celles du catalogue (le minerai d'une mine) */
+export function construireBatiment(id: string, seed = 0, lot?: Lot, opt?: Partial<ShapeOpt>): THREE.Group {
+  const b0 = BI[id]
+  if (!b0) return new THREE.Group()
+  const b = opt ? { ...b0, opt: { ...b0.opt, ...opt } } : b0
   const rnd: Rnd = i => { const x = Math.sin(seed * 12.9898 + i * 78.233) * 43758.5453; return x - Math.floor(x) }
   const t = lot && (MONASTERE[id] ?? AVANT_POSTE[id] ?? TERRAINS[id] ?? DECORATIONS[id] ?? TERRAINS_FORME[b.shape])
   if (lot && t) {

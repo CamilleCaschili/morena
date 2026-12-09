@@ -435,6 +435,24 @@ export class Fab {
 }
 
 /** Construit le modèle d'un bâtiment. userData.smoke / userData.spin servent aux animations. */
+/** couleur de chaque minerai : veines de la mine, wagonnet, tas, jalon de prospection */
+export const COULEUR_MINERAI: Record<string, number> = {
+  fer: 0x9a4f30, charbon: 0x26272b, minerai_or: 0xd9b23a, argent: 0xc9ced6, titane: 0x7f93ab, jade: 0x4f9a6a,
+  soufre: 0xd8c840, diamant: 0xbfe9f5, cuivre: 0xb8733e, gres: 0xa4533f, granit: 0xe4e1da, pierre: 0x9b968c,
+}
+/** jalon de prospection : un gisement trouvé, pas encore exploité ; piquet à fanion, tas de minerai, pioche */
+export function construireJalon(minerai: string, seed = 0): THREE.Group {
+  const f = new Fab(seed), c = COULEUR_MINERAI[minerai] ?? 0x8d6e5a
+  f.cyl(0.05, 0.06, 1.6, 0x7c5533, 0, 0, 0, 6)
+  const fanion = f.box(0.5, 0.3, 0.03, 0xc0392b, 0.27, 1.25, 0); fanion.castShadow = false
+  f.cone(0.5, 0.42, c, 0.75, 0, 0.35, 6, seed)
+  for (const [x, z, r] of [[1.25, 0.1, 0.12], [0.5, 0.85, 0.1], [1.05, 0.8, 0.14], [0.2, 0.3, 0.09]]) f.boule(r, c, x, r * 0.6, z)
+  for (const [x, z] of [[-0.6, 0.6], [-0.35, -0.55]]) f.boule(0.16, 0x7d7a72, x, 0.1, z)
+  const manche = f.box(0.05, 0.05, 0.9, 0x7c5533, -0.25, 0.06, 0.15); manche.rotation.y = 0.5
+  f.box(0.45, 0.06, 0.06, 0x55585d, -0.05, 0.06, 0.55).rotation.y = 0.5
+  return f.g
+}
+
 export function construireModele(shape: Shape, o: ShapeOpt, seed = 0): THREE.Group {
   const f = new Fab(seed)
   const matK = o.mat ?? 'enduit'
@@ -699,7 +717,16 @@ export function construireModele(shape: Shape, o: ShapeOpt, seed = 0): THREE.Gro
       break
     }
     case 'mine': {
-      // même roche que les montagnes : la mine est creusée dans leur pied
+      // même roche que les montagnes : la mine est creusée dans leur pied ; veines, wagonnet et tas
+      // prennent la couleur du minerai de son gisement
+      const cm = COULEUR_MINERAI[o.minerai ?? ''] ?? (seed % 2 ? 0x8d6e5a : 0x6b6e73)
+      if (o.minerai) {
+        for (const [x, y, z, r] of [[-0.9, 1.5, 0.45, 0.5], [0.6, 1.85, 0.2, -0.3], [1.15, 1.0, 0.55, 0.9], [-1.5, 0.75, 0.75, 0.2]]) {
+          const v = f.box(0.42, 0.09, 0.12, cm, x, y, z); v.rotation.set(0.4, r, 0.5)
+        }
+        f.cone(0.45, 0.4, cm, 1.25, 0, 2.2, 6, 0.3)
+        for (const [x, z] of [[1.0, 2.6], [1.55, 1.9], [1.5, 2.6]]) f.boule(0.09, cm, x, 0.05, z)
+      }
       const roc = new THREE.Mesh(new THREE.DodecahedronGeometry(1.7, 0), mat(0x6f7c88))
       roc.scale.set(1.05, 0.95, 0.9); roc.position.set(0, 0.8, -0.5); f.add(ombre(roc))
       const roc2 = new THREE.Mesh(new THREE.DodecahedronGeometry(1.0, 0), mat(0x5c6773))
@@ -710,7 +737,7 @@ export function construireModele(shape: Shape, o: ShapeOpt, seed = 0): THREE.Gro
       // rails + wagonnet
       f.box(0.06, 0.04, 1.8, 0x55585d, 0.15, 0, 2.0); f.box(0.06, 0.04, 1.8, 0x55585d, 0.55, 0, 2.0)
       f.box(0.6, 0.45, 0.7, 0x5c4128, 0.35, 0.12, 2.3)
-      f.box(0.5, 0.15, 0.6, seed % 2 ? 0x8d6e5a : 0x6b6e73, 0.35, 0.57, 2.3)
+      f.box(0.5, 0.15, 0.6, cm, 0.35, 0.57, 2.3)
       break
     }
     case 'carriere': {

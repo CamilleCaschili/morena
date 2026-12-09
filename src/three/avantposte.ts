@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { Fab, matBraise, matEau, MURS, TOITS, SOCLE, FER } from './batiments'
+import { Fab, matBraise, matEau, MURS, TOITS, SOCLE, FER, COULEUR_MINERAI } from './batiments'
 import { BOIS, BOIS_F, TOILE, OR, NOIR, PAILLE, sac, tente, rondins, lanterne, rocher, charrette, tablee, cloture, hangar, appentis, abreuvoir, animal, drapeauMat, type ModeleTerrain, type Rnd } from './accessoires'
 
 /* Avant-poste minier : camp de montagne dans la clairière du gisement d'or (carte.ts, plan.ts).
@@ -42,7 +42,7 @@ function ratelierOutils(f: Fab, x: number, z: number, n = 4) {
   }
 }
 /** tas de minerai sombre, pailleté d'or */
-function tasMinerai(f: Fab, x: number, z: number, r: number, rnd: Rnd, k = 0, pailles = 5) {
+function tasMinerai(f: Fab, x: number, z: number, r: number, rnd: Rnd, k = 0, pailles = 5, eclat = OR) {
   f.cone(r, r * 0.65, MINERAI, x, 0, z, 7, rnd(k) * 3)
   for (let i = 0; i < 5; i++) {
     const a = rnd(k + i + 1) * Math.PI * 2, d = r * (0.75 + rnd(k + i + 9) * 0.3)
@@ -50,16 +50,16 @@ function tasMinerai(f: Fab, x: number, z: number, r: number, rnd: Rnd, k = 0, pa
   }
   for (let i = 0; i < pailles; i++) {
     const a = rnd(k + i + 20) * Math.PI * 2, d = r * rnd(k + i + 27) * 0.6
-    f.boule(0.05, OR, x + Math.cos(a) * d, r * 0.65 * (1 - d / r) - 0.02, z + Math.sin(a) * d)
+    f.boule(0.05, eclat, x + Math.cos(a) * d, r * 0.65 * (1 - d / r) - 0.02, z + Math.sin(a) * d)
   }
 }
 /** wagonnet sur rails (roule le long de z), plein de minerai */
-function wagonnet(f: Fab, x: number, z: number, rot = 0, plein = true) {
+function wagonnet(f: Fab, x: number, z: number, rot = 0, plein = true, eclat = OR) {
   f.sous(x, 0, z, rot, a => {
     a.box(0.5, 0.34, 0.72, 0x6b4a2e, 0, 0.17, 0)
     for (const s of [-1, 1]) a.box(0.54, 0.05, 0.05, FER, 0, 0.47, s * 0.35)
     for (const s of [-1, 1]) for (const t of [-1, 1]) { const r = a.cyl(0.1, 0.1, 0.05, FER, s * 0.27, 0, t * 0.22, 8); r.rotation.z = Math.PI / 2; r.position.y = 0.1 }
-    if (plein) { a.cone(0.3, 0.18, MINERAI, 0, 0.5, 0, 6, 0); a.boule(0.05, OR, 0.06, 0.6, 0.04); a.boule(0.04, OR, -0.1, 0.56, -0.08) }
+    if (plein) { a.cone(0.3, 0.18, MINERAI, 0, 0.5, 0, 6, 0); a.boule(0.05, eclat, 0.06, 0.6, 0.04); a.boule(0.04, eclat, -0.1, 0.56, -0.08) }
   })
 }
 /** voie de rails le long de z, de z0 à z1, en x */
@@ -116,17 +116,27 @@ function galerie(f: Fab, x: number, z: number, R: number, H: number, rnd: Rnd) {
 }
 
 export const AVANT_POSTE: Record<string, ModeleTerrain> = {
-  mine_or(f, _o, rnd, lot) {
-    // galerie ouverte dans la pente, rails et wagonnets jusqu'au tas de minerai, terril, appentis à outils
-    const W = lot.w, D = lot.d
+  mine_or(f, o, rnd, lot) {
+    // galerie ouverte dans la pente, rails et wagonnets jusqu'au tas de minerai, terril, appentis à outils ;
+    // le minerai brille de la couleur de son gisement précieux (or, argent, jade…)
+    const W = lot.w, D = lot.d, eclat = COULEUR_MINERAI[o.minerai ?? 'minerai_or'] ?? OR
     cour(f, W, D)
     const zb = -D / 2 + Math.min(4.2, D * 0.45)
     galerie(f, -W * 0.08, zb, Math.min(3.6, W * 0.3), Math.min(4.2, D * 0.36), rnd)
     rails(f, -W * 0.08, zb, D / 2 - 1.2)
-    wagonnet(f, -W * 0.08, zb + 1.6)
-    wagonnet(f, -W * 0.08, D / 2 - 2.0, 0, true)
-    tasMinerai(f, W / 2 - 2.2, D / 2 - 2.4, 1.1, rnd, 60, 8)
-    tasMinerai(f, W / 2 - 3.6, D / 2 - 1.6, 0.7, rnd, 80, 4)
+    wagonnet(f, -W * 0.08, zb + 1.6, 0, true, eclat)
+    wagonnet(f, -W * 0.08, D / 2 - 2.0, 0, true, eclat)
+    tasMinerai(f, W / 2 - 2.2, D / 2 - 2.4, 1.1, rnd, 60, 14, eclat)
+    tasMinerai(f, W / 2 - 3.6, D / 2 - 1.6, 0.7, rnd, 80, 8, eclat)
+    // gros éclats du minerai sur les tas, et veines dans la roche autour de la bouche de la galerie
+    for (let i = 0; i < 7; i++) {
+      const [cx, cz, r] = i < 4 ? [W / 2 - 2.2, D / 2 - 2.4, 1.1] : [W / 2 - 3.6, D / 2 - 1.6, 0.7]
+      const a = rnd(i + 120) * Math.PI * 2, d = r * (0.35 + rnd(i + 130) * 0.55)
+      f.boule(0.14 + rnd(i + 140) * 0.1, eclat, cx + Math.cos(a) * d, r * 0.65 * (1 - d / r) + 0.05, cz + Math.sin(a) * d, 0)
+    }
+    for (const [dx, y, r] of [[-1.15, 0.9, 0.5], [1.2, 1.3, -0.4], [-0.9, 1.9, 0.2], [0.8, 0.5, 0.9]]) {
+      const v = f.box(0.55, 0.12, 0.14, eclat, -W * 0.08 + dx, y, zb - 0.45); v.rotation.set(0.2, 0.3, r)
+    }
     // terril de déblais gris, à côté de la galerie
     f.cone(1.6, 1.3, ROC2, W / 2 - 2.2, 0, zb - 0.2, 8, 0.3)
     appentis(f, -W / 2 + 1.9, 0.6, 2.4, 1.6, 1.7, 1.2, ARDOISE)

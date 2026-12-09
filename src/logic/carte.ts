@@ -67,6 +67,9 @@ function bord(z: number, depart: number, sens: 1 | -1) {
 }
 const palissade = (z: number, porte: number): Palissade => ({ z, porte, a: bord(z, porte, -1), b: bord(z, porte, 1) })
 export const PALISSADES: { nord: Palissade; sud: Palissade } = { nord: palissade(-5.5, 1.5), sud: palissade(5.5, -2.5) }
+/** forêt du nord-est, sur les pentes au-dessus de l'affluent ; le camp de bûcherons s'installe à sa lisière */
+export const FORET: P[] = [[3.9, -14.6], [5.4, -15.6], [9.6, -9], [8.8, -6.2], [6.4, -8.4], [5.2, -12.2]]
+export const FORET_BUCHERONS: P = [4.6, -10.6]
 export const distRiviere = (p: P) => Math.min(distLigne(p, RIVIERE), distLigne(p, AFFLUENT))
 
 /* ── Cases ── */

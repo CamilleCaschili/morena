@@ -2,7 +2,7 @@
 import { ref, computed, onMounted, watch } from 'vue'
 import { store, demarrer, moi, deconnexion, changerPseudo, changerSkin, exporter, demo } from './logic/store'
 import { SKINS } from './three/perso'
-import { prevision, detailProduction, fmt, chantiers, desTxt, nbTxt, jauges } from './logic/regles'
+import { prevision, detailProduction, fmt, chantiers, desTxt, nbTxt, jauges, logement } from './logic/regles'
 import { MOIS, moisDe, anDe, saisonDe, SAISONS } from './logic/calendrier'
 import { RES, JAUGES, type JaugeKey } from './data/catalogue'
 import Connexion from './components/Connexion.vue'
@@ -30,6 +30,7 @@ onMounted(() => { demarrer() })
 watch(() => store.placerChantier, k => { if (k != null) choisir('village') })
 
 const v = computed(() => store.village)
+const sansLogis = computed(() => v.value ? logement(v.value.etat).sansLogis : 0)
 const date = computed(() => v.value ? { mois: MOIS[moisDe(v.value.etat.jour)], an: anDe(v.value.etat.jour), saison: saisonDe(v.value.etat.jour) } : null)
 const nbChantiers = computed(() => v.value ? chantiers(v.value.etat).length : 0)
 const fc = computed(() => v.value ? prevision(v.value.etat, v.value.regles) : null)
@@ -121,6 +122,7 @@ function telecharger() {
 
       <div v-if="demo" class="banner info">Mode démo : Supabase n'est pas configuré, donc rien n'est partagé ni enregistré. Recharger la page remet le village à zéro.</div>
       <div v-if="store.erreur" class="banner" role="alert">{{ store.erreur }}</div>
+      <div v-if="sansLogis" class="banner" role="status">Pas assez de maisons : {{ sansLogis }} villageois n’ont pas de logement. Construis des maisons, ou la maison commune (détail dans Économie).</div>
 
       <main>
         <p v-if="store.chargement && !v" class="muted">Chargement du village…</p>

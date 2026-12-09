@@ -113,6 +113,24 @@ export const RECETTES: Recette[] = [
 export const PRIX_VILLAGEOIS = 0.5
 export const DE_ARTISAN = 10, DE_ARTISAN_GUILDE = 4       // 1d10 PO, 1d4 PO avec la guilde des artisans
 export const DE_PROSPECTION = 6                           // 1d6 PO
+
+/* ── Gisements à prospecter : un de fer et un de charbon dans la vallée, un précieux à l'avant-poste ──
+ * La prospection coûte 1d6 PO ; un dé donne la qualité (1 à 5) et, pour le précieux, le minerai trouvé. */
+export const PRECIEUX: ResKey[] = ['minerai_or', 'argent', 'titane', 'jade', 'soufre', 'diamant']   // 1d6, dans cet ordre
+export const DE_QUALITE = 5
+export type Filon = 'fer' | 'charbon' | 'precieux'
+export const FILONS: Record<Filon, string> = { fer: 'Fer', charbon: 'Charbon', precieux: 'Précieux' }
+
+/* ── Logement : les villageois remplissent les maisons en pierre, puis en bois, puis la maison commune ──
+ * Charbon en hiver, par maison : 1 pour 4 habitants (pierre), 1 pour 2 (bois), 1 par habitant (maison commune) ;
+ * un villageois sans logement compte comme à la maison commune. */
+export const LOGEMENTS = [
+  { id: 'maison_pierre', nom: 'Maisons en pierre', places: 8, parCharbon: 4 },
+  { id: 'maison_bois', nom: 'Maisons en bois', places: 8, parCharbon: 2 },
+  { id: 'conseil', nom: 'Maison commune', places: 60, parCharbon: 1 },
+] as const
+/** Avant-poste : logement ; chaque villageois y mange 1 nourriture de plus et brûle 1 charbon par mois, toute l'année */
+export const LOGEMENTS_AP: Record<string, number> = { campement: 10, maison_ap: 8 }
 /** Métiers d'artisan et bâtiment qui en demande un (le MJ peut changer le bâtiment dans Règles). */
 export const METIERS: Record<string, { nom: string; bat: string }> = {
   macon: { nom: 'Maçon', bat: 'maconnerie' },
@@ -187,25 +205,31 @@ export const REGLES_TABLEUR: Regle[] = [
   p('t_champ_navet', 'champ_navet', 'navet', 1, 20),
   p('t_refectoire', 'refectoire', 'nourriture', 1, 20),
   p('t_distillerie', 'distillerie', 'spiritueux', 1, 10),
-  // avant-poste minier : la mine d'or dépend de la qualité du gisement (1d2 à 1d10), que le MJ précise dans les Règles
-  { id: 't_mine_or', bat: 'mine_or', res: 'minerai_or', sens: 1, mode: 'de', n: null, faces: 2 },
+  // avant-poste minier (la mine d'or produit selon son gisement précieux : voir toutesRegles)
   p('t_ferme_champignons', 'ferme_champignons', 'nourriture', 1, 20),
   p('t_camp_chasse', 'camp_chasse', 'nourriture', 1, 20),
   p('t_auberge_ap', 'auberge_ap', 'nourriture', 1, 20),
 ]
 /** version du tableur ; les règles d'un village plus ancien sont complétées à la lecture (voir completerRegles) */
-export const VERSION_TABLEUR = 5
+export const VERSION_TABLEUR = 6
 /** règles ajoutées par chaque version (2 : le monastère ; 3 : l'avant-poste minier) */
 export const AJOUTS_TABLEUR: Record<number, string[]> = {
   2: ['t_ferme_baies', 't_ferme_herbes', 't_champ_chou', 't_champ_navet', 't_refectoire', 't_distillerie'],
   3: ['t_mine_or', 't_ferme_champignons', 't_camp_chasse', 't_auberge_ap'],
 }
-/** règles retirées par chaque version (4 et 5 : les moulins, supprimés du catalogue) */
+/** règles retirées par chaque version (4 et 5 : les moulins, supprimés du catalogue ; 6 : la mine d'or produit selon
+ * son gisement précieux) */
 export const RETRAITS_TABLEUR: Record<number, string[]> = {
   4: ['t_moulin'],
   5: ['t_moulin_eau'],
+  6: ['t_mine_or'],
+}
+/** effets remis à leur valeur du tableur par chaque version (6 : scierie et maçonnerie divisent le coût par 2) */
+export const EFFETS_MAJ: Record<number, string[]> = {
+  6: ['t_scierie', 't_maconnerie'],
 }
 export const EFFETS_TABLEUR: Effet[] = [
-  { id: 't_scierie', bat: 'scierie', type: 'cout', sens: -1, val: 10, unit: 'palier', res: 'bois', cible: 'tous', note: '' },
-  { id: 't_maconnerie', bat: 'maconnerie', type: 'cout', sens: -1, val: 10, unit: 'palier', res: 'pierre', cible: 'tous', note: '' },
+  // coût divisé par 2, arrondi au-dessus (8 bois → 4, 25 → 13)
+  { id: 't_scierie', bat: 'scierie', type: 'cout', sens: -1, val: 50, unit: '%', res: 'bois', cible: 'tous', note: '' },
+  { id: 't_maconnerie', bat: 'maconnerie', type: 'cout', sens: -1, val: 50, unit: '%', res: 'pierre', cible: 'tous', note: '' },
 ]

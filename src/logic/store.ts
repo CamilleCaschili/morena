@@ -1,7 +1,7 @@
 import { reactive } from 'vue'
 import type { Session, RealtimeChannel } from '@supabase/supabase-js'
 import { supabase, configOk } from '../lib/supabase'
-import { completerRegles, type Etat, type Regles, type Village, type LogEntry } from './regles'
+import { completerRegles, type Etat, type Regles, type Village, type LogEntry, type TypeLigne } from './regles'
 import { VILLAGE_DEMO } from '../data/demo'
 
 /** Sans configuration Supabase, le site tourne en démo locale (rien n'est enregistré). */
@@ -9,7 +9,7 @@ export const demo = !configOk
 const MOI_DEMO: Membre = { user_id: 'demo', pseudo: 'Démo', role: 'mj', skin: 'villageois' }
 
 export interface Membre { user_id: string; pseudo: string; role: 'mj' | 'joueur'; skin?: string }
-export interface Ligne { id: number; created_at: string; jour: number; type: 'jour' | 'constr' | 'mj'; texte: string; user_id: string | null }
+export interface Ligne { id: number; created_at: string; jour: number; type: TypeLigne; texte: string; user_id: string | null }
 
 export const store = reactive({
   session: null as Session | null,
@@ -179,6 +179,24 @@ export async function changerSkin(s: string) {
   const { error } = await supabase.rpc('changer_skin', { s })
   if (error) store.erreur = error.message.includes('changer_skin') ? 'La base n’a pas encore la colonne des tenues : relance supabase/schema.sql.' : error.message
   else await recharger_membres()
+}
+
+/** Événement noté par le MJ (don, problème, information) : une ligne au journal, sans toucher au village. */
+export async function noterEvenement(type: 'don' | 'probleme' | 'info', texte: string): Promise<boolean> {
+  texte = texte.trim()
+  if (!texte || !store.village) return false
+  const jour = store.village.etat.jour
+  if (demo) { store.journal.unshift({ id: Date.now() + Math.random(), created_at: new Date().toISOString(), jour, type, texte, user_id: 'demo' }); return true }
+  store.erreur = ''
+  const { data, error } = await supabase.from('journal').insert({ jour, type, texte, user_id: store.session!.user.id }).select()
+  if (error) {
+    store.erreur = error.message.includes('journal_type_check')
+      ? 'La base n’accepte pas encore les événements : lance une fois supabase/evenements.sql dans Supabase.'
+      : 'L’enregistrement a échoué : ' + error.message
+    return false
+  }
+  for (const l of (data as Ligne[]) ?? []) if (!store.journal.some(x => x.id === l.id)) store.journal.unshift(l)
+  return true
 }
 
 export async function deconnexion() { await supabase.auth.signOut() }

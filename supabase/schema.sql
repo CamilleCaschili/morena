@@ -95,11 +95,15 @@ create table if not exists public.journal (
   id         bigint generated always as identity primary key,
   created_at timestamptz not null default now(),
   jour       int not null,
-  type       text not null check (type in ('jour', 'constr', 'mj')),
+  type       text not null,
   texte      text not null,
   user_id    uuid references auth.users(id) default auth.uid()
 );
 create index if not exists journal_created_at_idx on public.journal (created_at desc);
+-- jour : passage de mois ; constr : construction ; mj : ajustement ;
+-- don, probleme, info : événements notés par le MJ, juste pour information (en vert, rouge, bleu)
+alter table public.journal drop constraint if exists journal_type_check;
+alter table public.journal add constraint journal_type_check check (type in ('jour', 'constr', 'mj', 'don', 'probleme', 'info'));
 
 -- ── Sécurité : rien n'est lisible sans être connecté ET membre ──
 alter table public.membres enable row level security;

@@ -1,7 +1,8 @@
-import { B, BI, RES, RL, CATS, JAUGES, nomBat, type Batiment, type ResKey, type CatKey, type JaugeKey } from '../data/catalogue'
+import { B, BI, RES, RL, CATS, JAUGES, UNIQUES, nomBat, type Batiment, type ResKey, type CatKey, type JaugeKey } from '../data/catalogue'
 import {
   PRIX, PRIX_QUALITE, BOISSONS, BOISSONS_CHAI, DE_BOISSON, estBoisson, qualiteDuJet, COMMERCE, METIERS, MILITAIRES, GRADES, NAISSANCE_TOUS, desGisement,
-  DORTOIRS, PAR_DORTOIR, REGLES_TABLEUR, VERSION_TABLEUR, AJOUTS_TABLEUR, RETRAITS_TABLEUR,
+  DORTOIRS, PAR_DORTOIR, REGLES_TABLEUR, EFFETS_TABLEUR, VERSION_TABLEUR, AJOUTS_TABLEUR, RETRAITS_TABLEUR, EFFETS_MAJ,
+  PRECIEUX, LOGEMENTS, LOGEMENTS_AP, type Filon,
   type Boisson, type Grade, type Recette, type Religieux,
 } from '../data/economie'
 import { saisonDe, dateMin, SAISONS, ORDRE_SAISONS, type Saison } from './calendrier'
@@ -38,6 +39,8 @@ export interface Etat {
   versionPlan?: number
   /** bonus ou malus de jauges décidés par le MJ (événements) */
   ajustJauges?: Partial<Record<JaugeKey, number>>
+  /** villageois partis vivre à l'avant-poste minier (ils restent comptés dans villageois) */
+  avantPoste?: number
 }
 /** pause : saisons pendant lesquelles la règle ne s'applique pas (champs enneigés l'hiver…) ; faces : dé utilisé (100 par défaut) */
 export interface Regle { id: string; bat: string; res: ResKey; sens: 1 | -1; mode: 'de' | 'fixe'; n: number | null; faces?: number; pause?: Saison[]; libelle?: string }
@@ -61,7 +64,9 @@ export interface Regles {
   versionTableur?: number
 }
 export interface Village { id: number; etat: Etat; regles: Regles; version: number; updated_at: string; updated_by: string | null }
-export interface LogEntry { type: 'jour' | 'constr' | 'mj'; texte: string }
+/** don, probleme, info : événements notés par le MJ, juste pour information */
+export type TypeLigne = 'jour' | 'constr' | 'mj' | 'don' | 'probleme' | 'info'
+export interface LogEntry { type: TypeLigne; texte: string }
 
 /**
  * Village enregistré avec une version plus ancienne du tableur : on ajoute les règles des nouveaux bâtiments et on
@@ -76,7 +81,9 @@ export function completerRegles(r: Regles): Regles {
   const gardees = (r.regles || []).filter(x => !retirees.has(x.id))
   const la = new Set(gardees.map(x => x.id))
   const ajout = REGLES_TABLEUR.filter(x => nouvelles.has(x.id) && !la.has(x.id)).map(x => ({ ...x }))
-  return { ...r, regles: [...gardees, ...ajout], versionTableur: VERSION_TABLEUR }
+  const maj = depuis(EFFETS_MAJ)
+  const effets = (r.effets || []).map(x => maj.has(x.id) ? { ...(EFFETS_TABLEUR.find(y => y.id === x.id) ?? x) } : x)
+  return { ...r, regles: [...gardees, ...ajout], effets, versionTableur: VERSION_TABLEUR }
 }
 
 export const D100_MOYENNE = 50.5
@@ -101,8 +108,18 @@ const enCours = (e: Etat, id: string) => chantiers(e).filter(c => c.id === id).l
 
 /* ── Gisements ── */
 export const gisements = (e: Etat) => e.gisements || []
-/** Gisements sans mine ni chantier de mine */
-export const gisementsLibres = (e: Etat) => gisements(e).filter(g => !g.mine && !chantiers(e).some(c => c.gisement === g.id))
+export const estPrecieux = (res: ResKey) => PRECIEUX.includes(res)
+export const filonDe = (g: Gisement): Filon | null => estPrecieux(g.res) ? 'precieux' : g.res === 'fer' || g.res === 'charbon' ? g.res : null
+/** Gisements sans mine ni chantier de mine ; precieux : seulement ceux de l'avant-poste (true) ou de la vallée (false) */
+export const gisementsLibres = (e: Etat, precieux?: boolean) => gisements(e).filter(g => !g.mine && !chantiers(e).some(c => c.gisement === g.id)
+  && (precieux == null || estPrecieux(g.res) === precieux))
+/** la mine d'un bâtiment : la Mine exploite la vallée, la Mine d'or le gisement précieux de l'avant-poste */
+const minePrecieuse = (b: Batiment) => b.req.some(g => g.includes('@precieux'))
+export const gisementsPour = (e: Etat, b: Batiment) => gisementsLibres(e, minePrecieuse(b))
+/** l'avant-poste est ouvert dès qu'un de ses bâtiments est construit */
+export const avantPosteOuvert = (e: Etat) => B.some(b => b.cat === 'avant_poste' && cnt(e, b.id) > 0)
+/** filon déjà prospecté (un seul de chaque) */
+export const filonTrouve = (e: Etat, f: Filon) => gisements(e).some(g => filonDe(g) === f)
 
 /* ── Plan du village (plan.ts, sur la carte du MJ de carte.ts) ── */
 /** 2 : carte du MJ ; 3 : tailles du tableur (un bâtiment peut prendre plusieurs cases) ;
@@ -130,7 +147,7 @@ export function lancerChantier(e: Etat, r: Regles, b: Batiment, gisement?: strin
   const cout = effCost(e, r, b)
   for (const [k, n] of Object.entries(cout) as [ResKey, number][]) e.stocks[k] = (e.stocks[k] || 0) - n
   const c: Chantier = { id: b.id, fin: e.jour + dureeChantier(r, b.id), cout }
-  if (b.req.some(g => g.includes('@gisement'))) c.gisement = gisement ?? gisementsLibres(e)[0]?.id
+  if (b.req.some(g => g.includes('@gisement') || g.includes('@precieux'))) c.gisement = gisement ?? gisementsPour(e, b)[0]?.id
   // la case est fixée dès le lancement, comme celles de tout le village : plus rien ne bouge ensuite
   repousses.push(...figer(e))
   const avant = planDe(e)
@@ -237,7 +254,10 @@ export function artisanOk(e: Etat, r: Regles, b: Batiment) {
 }
 
 /* ── Constructibilité ── */
-const groupeOk = (e: Etat, g: string[]) => g.some(id => id === '@gisement' ? gisementsLibres(e).length > 0 : cnt(e, id) > 0)
+const groupeOk = (e: Etat, g: string[]) => g.some(id => id === '@gisement' ? gisementsLibres(e, false).length > 0
+  : id === '@precieux' ? gisementsLibres(e, true).length > 0 : cnt(e, id) > 0)
+/** bâtiment unique déjà construit ou en chantier */
+export const dejaUnique = (e: Etat, b: Batiment) => UNIQUES.has(b.id) && cnt(e, b.id) + enCours(e, b.id) > 0
 export function reqOk(e: Etat, b: Batiment) { return b.req.every(g => groupeOk(e, g)) }
 export const reqsDe = (e: Etat, b: Batiment) => b.req.map(g => ({ ok: groupeOk(e, g), txt: g.map(nomBat).join(' ou ') }))
 export function emplOk(e: Etat, b: Batiment) {
@@ -270,9 +290,10 @@ export function costOk(e: Etat, r: Regles, b: Batiment) {
   return Object.entries(effCost(e, r, b)).every(([k, v]) => (e.stocks[k] || 0) >= (v as number))
 }
 
-export type Statut = 'ok' | 'cost' | 'mo' | 'artisan' | 'req' | 'empl' | 'special'
+export type Statut = 'ok' | 'cost' | 'mo' | 'artisan' | 'req' | 'empl' | 'unique' | 'special'
 export function statut(e: Etat, r: Regles, b: Batiment): Statut {
   if (!b.cost) return 'special'
+  if (dejaUnique(e, b)) return 'unique'
   if (!emplOk(e, b)) return 'empl'
   if (!reqOk(e, b)) return 'req'
   if (!artisanOk(e, r, b)) return 'artisan'
@@ -298,6 +319,32 @@ export function jauges(e: Etat): Record<JaugeKey, { total: number; detail: strin
   return out
 }
 
+/* ── Logement ── */
+export interface Logement {
+  maisons: { id: string; nom: string; places: number; habitants: number; charbon: number }[]
+  /** villageois restés au village, sans place dans une maison */
+  sansLogis: number
+  village: number; avantPoste: number; placesAvantPoste: number
+}
+export const placesAvantPoste = (e: Etat) => Object.entries(LOGEMENTS_AP).reduce((s, [id, n]) => s + cnt(e, id) * n, 0)
+/** villageois de l'avant-poste (jamais plus que de villageois) */
+export const nbAvantPoste = (e: Etat) => Math.max(0, Math.min(e.avantPoste || 0, e.villageois || 0))
+/** Les villageois du village remplissent les maisons en pierre, puis en bois, puis la maison commune ; le charbon
+ * de l'hiver se compte maison par maison, arrondi au-dessus (une maison en bois de 3 habitants : 2 charbons). */
+export function logement(e: Etat): Logement {
+  const avantPoste = nbAvantPoste(e)
+  let reste = Math.max(0, (e.villageois || 0) - avantPoste)
+  const village = reste
+  const maisons = LOGEMENTS.map(x => {
+    const n = cnt(e, x.id), places = n * x.places, habitants = Math.min(reste, places)
+    reste -= habitants
+    let charbon = 0
+    for (let k = 0, h = habitants; k < n && h > 0; k++, h -= x.places) charbon += Math.ceil(Math.min(h, x.places) / x.parCharbon)
+    return { id: x.id, nom: x.nom, places, habitants, charbon }
+  })
+  return { maisons, sansLogis: reste, village, avantPoste, placesAvantPoste: placesAvantPoste(e) }
+}
+
 /* ── Production ── */
 export interface GroupeJour { regle: Regle; nb: number }
 /** Règles du MJ et règles automatiques (mines sur gisement, entretien de l'armée), sans tenir compte de la saison. */
@@ -309,12 +356,18 @@ export function toutesRegles(e: Etat, r: Regles): GroupeJour[] {
   }
   let nour = 0, boisson = 0, or = 0
   for (const k of GRADES) { const n = e.armee?.[k] || 0; nour += n * MILITAIRES[k].nourriture; boisson += n * MILITAIRES[k].boisson; or += n * MILITAIRES[k].or }
-  const auto = (id: string, res: ResKey, n: number, libelle: string) => { if (n) out.push({ regle: { id, bat: '', res, sens: -1, mode: 'fixe', n, libelle }, nb: 1 }) }
+  const auto = (id: string, res: ResKey, n: number, libelle: string, pause?: Saison[]) => { if (n) out.push({ regle: { id, bat: '', res, sens: -1, mode: 'fixe', n, libelle, ...(pause ? { pause } : {}) }, nb: 1 }) }
   auto('armee_n', 'nourriture', nour, 'Armée (nourriture)')
   auto('armee_b', 'biere', boisson, 'Armée (bière, sinon vin ou spiritueux)')
   auto('armee_o', 'or', or, 'Solde des chevaliers')
   // moines et nonnes mangent ce que fait leur cuisine (leurs repas ne sont pas comptés tant qu'elle n'existe pas)
   if (cnt(e, 'cuisine_mon')) auto('religieux_r', 'repas', tousReligieux(e), 'Moines et nonnes')
+  // chauffage des maisons, l'hiver seulement ; les villageois de l'avant-poste, toute l'année
+  const l = logement(e), horsHiver: Saison[] = ['printemps', 'ete', 'automne']
+  for (const x of l.maisons) auto('chauffage_' + x.id, 'charbon', x.charbon, `Chauffage : ${x.nom.toLowerCase()} (${x.habitants} hab.)`, horsHiver)
+  auto('chauffage_dehors', 'charbon', l.sansLogis, `Chauffage : villageois sans logement (${l.sansLogis})`, horsHiver)
+  auto('ap_nourriture', 'nourriture', l.avantPoste, `Villageois de l’avant-poste : 1 de plus chacun (${l.avantPoste})`)
+  auto('ap_charbon', 'charbon', l.avantPoste, `Villageois de l’avant-poste (${l.avantPoste})`)
   return out
 }
 

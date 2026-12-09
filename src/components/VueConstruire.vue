@@ -3,9 +3,9 @@ import { ref, computed } from 'vue'
 import { store, modifier } from '../logic/store'
 import { B, CATS, EMPL, RL, JAUGES, type Batiment, type CatKey, type ResKey, type JaugeKey } from '../data/catalogue'
 import { METIERS } from '../data/economie'
-import { statut, effCost, attente, previsionSaisons, emplOk, cnt, effetsDe, decrireEffet, lancerChantier, chantiers, dureeChantier, reqsDe, mainOeuvre, disponibles, estDefense, metierDe, artisansLibres, gisementsLibres, tirerQualite, lancer, fmt, nbTxt, texteRepousses, type Statut } from '../logic/regles'
+import { statut, effCost, attente, previsionSaisons, emplOk, cnt, effetsDe, decrireEffet, lancerChantier, chantiers, dureeChantier, reqsDe, mainOeuvre, disponibles, estDefense, metierDe, artisansLibres, gisementsPour, tirerQualite, lancer, fmt, nbTxt, texteRepousses, type Statut } from '../logic/regles'
 import { dateMin } from '../logic/calendrier'
-import { dansEnceinte } from '../logic/plan'
+import { dansEnceinte, fixe } from '../logic/plan'
 
 const mode = ref<'ok' | 'bientot' | 'tous'>('ok')
 /** le village, le monastère et l'avant-poste minier ont chacun leur onglet ; une recherche regarde partout */
@@ -21,11 +21,10 @@ const fait = ref('')
 const v = computed(() => store.village!)
 const fc = computed(() => previsionSaisons(v.value.etat, v.value.regles))
 const st = (b: Batiment) => statut(v.value.etat, v.value.regles, b)
-const ORD: Record<Statut, number> = { ok: 0, cost: 1, mo: 2, artisan: 3, req: 4, empl: 5, special: 6 }
+const ORD: Record<Statut, number> = { ok: 0, cost: 1, mo: 2, artisan: 3, req: 4, empl: 5, unique: 6, special: 7 }
 // « Manque des ressources » : il manque des matériaux, de la main-d'œuvre ou un artisan
 const BIENTOT: Statut[] = ['cost', 'mo', 'artisan']
 const mo = computed(() => mainOeuvre(v.value.etat))
-const libres = computed(() => gisementsLibres(v.value.etat))
 const choixGis = ref('')
 
 const ici = (b: Batiment) => !!q.value.trim() || lieuDe(b) === lieu.value
@@ -67,7 +66,7 @@ async function construire(b: Batiment, choisirPlace = false) {
   const ok = await modifier((e, r) => {
     if (statut(e, r, b) !== 'ok') return false
     const repousses: string[] = []
-    const c = lancerChantier(e, r, b, choixGis.value && gisementsLibres(e).some(g => g.id === choixGis.value) ? choixGis.value : undefined, undefined, repousses)
+    const c = lancerChantier(e, r, b, choixGis.value && gisementsPour(e, b).some(g => g.id === choixGis.value) ? choixGis.value : undefined, undefined, repousses)
     fin = c.fin
     const ec = Object.entries(c.cout) as [ResKey, number][]
     const g = e.gisements?.find(x => x.id === c.gisement)
@@ -130,6 +129,7 @@ async function construire(b: Batiment, choisirPlace = false) {
             <template v-else>Constructible dans ≈ {{ c.j }} mois (en moyenne, saisons comprises, sans autre dépense).</template>
           </div>
           <div v-if="c.duree > 1" class="eta">Chantier de {{ c.duree }} mois.</div>
+          <div v-if="c.s === 'unique'" class="eta">Bâtiment unique : {{ c.nb ? 'déjà construit' : 'déjà en chantier' }}.</div>
           <div v-if="c.s === 'empl'" class="eta">Emplacement requis : {{ EMPL[b.empl] }}.</div>
           <div v-if="c.s === 'mo'" class="eta">Pas assez de {{ estDefense(b) ? 'militaires (miliciens, soldats, chevaliers)' : 'villageois disponibles' }} : recrute dans l’onglet Économie.</div>
           <div v-if="c.s === 'artisan' && c.metier" class="eta">Il faut d’abord recruter un {{ METIERS[c.metier].nom.toLowerCase() }} (onglet Économie).</div>
@@ -138,13 +138,13 @@ async function construire(b: Batiment, choisirPlace = false) {
           <div class="act">
             <template v-if="c.s === 'ok'">
               <div v-if="confirmer === b.id" class="confirm">
-                <label v-if="b.req.some(g => g.includes('@gisement')) && libres.length > 1" class="field">Gisement
-                  <select id="c-gisement" v-model="choixGis"><option value="">Le premier libre</option><option v-for="g in libres" :key="g.id" :value="g.id">{{ RL[g.res] }}, qualité {{ g.qualite }}</option></select>
+                <label v-if="gisementsPour(v.etat, b).length > 1" class="field">Gisement
+                  <select id="c-gisement" v-model="choixGis"><option value="">Le premier libre</option><option v-for="g in gisementsPour(v.etat, b)" :key="g.id" :value="g.id">{{ RL[g.res] }}, qualité {{ g.qualite }}</option></select>
                 </label>
                 <span>{{ c.depense ? `Dépenser ${c.depense} ?` : 'Construire gratuitement ?' }} {{ c.duree > 1 ? `Le chantier durera ${c.duree} mois.` : 'Le bâtiment sera terminé au prochain mois.' }}</span>
                 <div class="row">
                   <button class="btn primary small" type="button" :disabled="store.enCours" @click="construire(b)">Lancer le chantier</button>
-                  <button v-if="!dansEnceinte(b.id)" class="btn small" type="button" :disabled="store.enCours" @click="construire(b, true)">Lancer et choisir l’emplacement</button>
+                  <button v-if="!dansEnceinte(b.id) && !fixe(b.id)" class="btn small" type="button" :disabled="store.enCours" @click="construire(b, true)">Lancer et choisir l’emplacement</button>
                   <button class="btn small ghost" type="button" @click="confirmer = null">Annuler</button>
                 </div>
               </div>

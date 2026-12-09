@@ -4,11 +4,11 @@ import { store, modifier, estMj } from '../logic/store'
 import { RES, RL, GROUPES_RES, nomBat, type ResKey, type GroupeRes } from '../data/catalogue'
 import {
   MARCHANDISES, RECETTES, METIERS, MILITAIRES, GRADES, COMMERCE, MINERAIS, PRIX_VILLAGEOIS, DE_ARTISAN, DE_ARTISAN_GUILDE, DE_PROSPECTION,
-  BOISSONS_CHAI, DE_BOISSON, estBoisson, desGisement, type Boisson, type Grade, type Recette,
+  BOISSONS_CHAI, DE_BOISSON, estBoisson, desGisement, PRECIEUX, DE_QUALITE, FILONS, type Boisson, type Grade, type Recette, type Filon,
 } from '../data/economie'
 import {
   mainOeuvre, prixDe, commerceOuvert, echanger, atelierOk, maxFabrication, fabriquer, artisansLibres, batDuMetier,
-  gisements, cnt, lancer, nbTxt, arrondi, chaiDe, qualiteDe,
+  gisements, cnt, lancer, nbTxt, arrondi, chaiDe, qualiteDe, logement, avantPosteOuvert, filonTrouve, filonDe,
 } from '../logic/regles'
 
 const v = computed(() => store.village!)
@@ -102,15 +102,43 @@ const fab = (x: Recette) => {
   }).then(ok => dire(ok ? t : 'Pas assez de matières premières.'))
 }
 
-/* ── Gisements ── */
+/* ── Gisements : un de fer, un de charbon (vallée) et un précieux (avant-poste), chacun prospecté une fois ── */
 const jetProsp = ref<number | ''>('')
-const prospecter = () => {
-  const d = entier(jetProsp.value) || lancer(DE_PROSPECTION)
+const jetQual = ref<number | ''>('')
+const jetMinerai = ref<number | ''>('')
+const FILONS_K = Object.keys(FILONS) as Filon[]
+const filonPossible = (f: Filon) => !filonTrouve(v.value.etat, f) && (f !== 'precieux' || avantPosteOuvert(v.value.etat))
+const prospecter = (f: Filon) => {
+  const d = Math.min(DE_PROSPECTION, entier(jetProsp.value)) || lancer(DE_PROSPECTION)
+  const q = Math.min(DE_QUALITE, entier(jetQual.value)) || lancer(DE_QUALITE)
+  const res: ResKey = f === 'precieux' ? PRECIEUX[(Math.min(PRECIEUX.length, entier(jetMinerai.value)) || lancer(PRECIEUX.length)) - 1] : f
+  let texte = ''
   return modifier(e => {
-    if ((e.stocks.or || 0) < d || d > DE_PROSPECTION) return false
+    if ((e.stocks.or || 0) < d || filonTrouve(e, f) || (f === 'precieux' && !avantPosteOuvert(e))) return false
     e.stocks.or = arrondi((e.stocks.or || 0) - d)
-    return [{ type: 'constr', texte: `Prospection lancée pour ${d} PO (1d6). Le MJ annoncera ce qui a été trouvé.` }]
-  }).then(ok => { if (ok) { jetProsp.value = ''; dire(`Prospection payée ${d} PO : le MJ annoncera le résultat.`) } else if (!store.erreur) dire(`Pas assez d’or : il faut ${d} PO.`) })
+    ;(e.gisements ||= []).push({ id: 'g' + Date.now().toString(36), res, qualite: q, mine: false })
+    const de = desGisement(res, q)
+    texte = `Prospection ${f === 'precieux' ? 'à l’avant-poste' : `du ${f}`} pour ${d} PO (1d6) : gisement de ${RL[res].toLowerCase()}, qualité ${q} (1d${DE_QUALITE})`
+      + `${f === 'precieux' ? `, minerai tiré au 1d${PRECIEUX.length}` : ''}. Avec ${f === 'precieux' ? 'la Mine d’or' : 'une Mine'}, il produira ${de > 1 ? '1d' + de : de} par mois.`
+    return [{ type: 'constr', texte }]
+  }).then(ok => {
+    if (ok) { jetProsp.value = jetQual.value = jetMinerai.value = ''; dire(texte) }
+    else if (!store.erreur) dire(filonTrouve(v.value.etat, f) ? 'Ce gisement est déjà prospecté.' : `Pas assez d’or : il faut ${d} PO.`)
+  })
+}
+
+/* ── Logement et avant-poste ── */
+const loge = computed(() => logement(v.value.etat))
+const nbAP = ref(1)
+const versAP = computed(() => Math.max(0, Math.min(loge.value.village, loge.value.placesAvantPoste - loge.value.avantPoste)))
+const deplacer = (sens: 1 | -1) => {
+  const n = entier(nbAP.value)
+  return modifier(e => {
+    const l = logement(e)
+    if (!n || (sens > 0 ? n > Math.min(l.village, l.placesAvantPoste - l.avantPoste) : n > l.avantPoste)) return false
+    e.avantPoste = l.avantPoste + sens * n
+    return [{ type: 'constr', texte: sens > 0 ? `${n} villageois partent vivre à l’avant-poste minier (${e.avantPoste} là-haut).` : `${n} villageois redescendent de l’avant-poste au village (${e.avantPoste} là-haut).` }]
+  }).then(ok => { if (!ok && !store.erreur) dire(sens > 0 ? `Pas assez de place à l’avant-poste : ${versAP.value} au plus.` : `Il n’y a que ${loge.value.avantPoste} villageois à l’avant-poste.`) })
 }
 const nouvRes = ref<ResKey>('fer')
 const nouvQual = ref(1)
@@ -163,6 +191,33 @@ const etatGisement = (id: string) => {
         <div v-if="mo?.armee" class="tags">
           <span v-for="g in GRADES" v-show="v.etat.armee?.[g]" :key="g" class="tag">{{ MILITAIRES[g].nom }} ×{{ v.etat.armee?.[g] }}</span>
         </div>
+      </section>
+
+      <section class="bloc">
+        <h2>Logement</h2>
+        <table class="loge">
+          <thead><tr><th></th><th class="num">Habitants</th><th class="num">Charbon l’hiver</th></tr></thead>
+          <tbody>
+            <tr v-for="x in loge.maisons" :key="x.id" :class="{ vide: !x.places }">
+              <td>{{ x.nom }}</td><td class="num">{{ x.habitants }} / {{ x.places }}</td><td class="num">{{ x.charbon }} / mois</td>
+            </tr>
+            <tr v-if="loge.sansLogis" class="m"><td>Sans logement</td><td class="num">{{ loge.sansLogis }}</td><td class="num">{{ loge.sansLogis }} / mois</td></tr>
+          </tbody>
+        </table>
+        <p v-if="loge.sansLogis" class="flag petit">{{ loge.sansLogis }} villageois n’ont pas de maison : construis des maisons (8 places) ou la maison commune (60 places).</p>
+        <p class="muted petit">Les villageois remplissent les maisons en pierre, puis en bois, puis la maison commune. L’hiver, chaque maison brûle du charbon : 1 pour 4 habitants en pierre, 1 pour 2 en bois, 1 par habitant à la maison commune et pour ceux qui n’ont pas de logement.</p>
+
+        <h3>Avant-poste minier</h3>
+        <template v-if="loge.placesAvantPoste || loge.avantPoste">
+          <p><b>{{ loge.avantPoste }}</b> villageois là-haut, pour {{ loge.placesAvantPoste }} places (campement : 10, maison en pierre : 8).</p>
+          <div class="ligne">
+            <label class="field court">Villageois<input id="e-nb-ap" v-model.number="nbAP" type="number" min="1"></label>
+            <button class="btn" type="button" :disabled="store.enCours || !versAP" @click="deplacer(1)">Envoyer à l’avant-poste</button>
+            <button class="btn ghost" type="button" :disabled="store.enCours || !loge.avantPoste" @click="deplacer(-1)">Faire redescendre</button>
+          </div>
+          <p class="muted petit">Là-haut, chaque villageois mange 1 nourriture de plus (2 par mois) et brûle 1 charbon par mois, toute l’année. Il compte toujours dans la population et la main-d’œuvre.</p>
+        </template>
+        <p v-else class="muted petit">Construis le campement de tentes ou une maison en pierre de l’avant-poste pour pouvoir y envoyer des villageois.</p>
       </section>
 
       <section class="bloc">
@@ -260,10 +315,18 @@ const etatGisement = (id: string) => {
 
     <section class="bloc">
       <h2>Gisements</h2>
-      <p class="muted petit">Une prospection (minerai, pierre ou surface) coûte 1d6 PO ; le MJ annonce ensuite ce qui a été trouvé et sa qualité (1 à 5). Une Mine construite sur un gisement le fait produire chaque mois.</p>
+      <p class="muted petit">On peut trouver un gisement de fer et un de charbon dans la vallée, et un gisement précieux à l’avant-poste une fois celui-ci ouvert. Une prospection coûte 1d6 PO ; un dé donne la qualité du gisement (1d5) et, pour le précieux, le minerai trouvé (1d6 : or, argent, titane, jade, soufre ou diamant). Une Mine construite dessus (la Mine d’or pour le précieux) le fait produire chaque mois.</p>
       <div class="ligne">
         <label class="field court">1d6 PO<input id="e-jet-prosp" v-model.number="jetProsp" type="number" min="1" max="6" placeholder="dé"></label>
-        <button class="btn" type="button" :disabled="store.enCours" @click="prospecter">{{ jetProsp ? `Prospecter (${jetProsp} PO)` : 'Lancer le dé et prospecter' }}</button>
+        <label class="field court">Qualité 1d5<input id="e-jet-qual" v-model.number="jetQual" type="number" min="1" max="5" placeholder="dé"></label>
+        <label class="field court">Minerai 1d6<input id="e-jet-min" v-model.number="jetMinerai" type="number" min="1" max="6" placeholder="dé"></label>
+      </div>
+      <p class="muted petit">Laisse les cases vides pour que l’appli lance les dés.</p>
+      <div class="ligne">
+        <template v-for="f in FILONS_K" :key="f">
+          <button v-if="filonPossible(f)" class="btn" type="button" :disabled="store.enCours" @click="prospecter(f)">Prospecter : {{ FILONS[f].toLowerCase() }}</button>
+          <span v-else class="tag">{{ FILONS[f] }} : {{ filonTrouve(v.etat, f) ? 'trouvé' : 'avant-poste pas encore ouvert' }}</span>
+        </template>
       </div>
       <div v-if="gisements(v.etat).length" class="tablewrap">
         <table>
@@ -323,4 +386,8 @@ summary { cursor: pointer; font-weight: 600 }
 .mj-ajout, .chai { margin-top: 10px }
 .chai { align-items: center }
 .flag { color: var(--bad) }
+h3 { margin: 16px 0 6px; font-size: 1rem }
+.loge td, .loge th { padding: 4px 6px }
+.loge tr.vide td { color: var(--muted) }
+.loge tr.m td { color: var(--bad); font-weight: 700 }
 </style>

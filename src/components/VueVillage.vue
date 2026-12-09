@@ -3,7 +3,7 @@ import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { store, demo, moi, modifier } from '../logic/store'
 import { rejoindreBalade, type Balade } from '../logic/balade'
 import { normOrdre, prevision, decrireProduction, effetsDe, decrireEffet, cnt, chantiers, detailProduction, nbTxt, jauges, texteRepousses, planDe, figer, nbReligieux } from '../logic/regles'
-import { placesLibres, cleInstance, memePlace, horsPlan, monastique, avantPoste, type Option, type Place, type Reperee } from '../logic/plan'
+import { placesLibres, cleInstance, memePlace, horsPlan, fixe, monastique, avantPoste, type Option, type Place, type Reperee } from '../logic/plan'
 import { saisonDe, dateMin, dateDe, nomMois, anDe, SAISONS, ORDRE_SAISONS, type Saison } from '../logic/calendrier'
 import { BI, CATS, RES, JAUGES, type CatKey, type JaugeKey } from '../data/catalogue'
 import { DORTOIRS, PAR_DORTOIR, type Religieux } from '../data/economie'
@@ -85,6 +85,10 @@ const lecture = ref(false)
 let minuteur = 0
 const ordreVu = computed(() => histoire.value == null ? ordre.value : ordre.value.slice(0, histoire.value))
 const planVu = computed(() => histoire.value == null ? plan.value : { ...plan.value, bat: plan.value.bat.filter(x => x.k < histoire.value!), chantiers: [] })
+/** gisements prospectés (pas dans l'histoire : on y montre les bâtiments seuls) */
+const gisVus = computed(() => histoire.value != null ? [] : (v.value.etat.gisements || []).map(g => ({
+  res: g.res, mine: g.mine, chantier: (v.value.etat.chantiers || []).some(c => c.gisement === g.id),
+})))
 const sigPlan = computed(() => JSON.stringify([planVu.value.bat, planVu.value.chantiers]))
 function ouvrirHistoire() {
   finirDeplacement()
@@ -209,7 +213,7 @@ onMounted(async () => {
       survol.value = { nom, x: x - r.left, y: y - r.top }
     }
     scene.setSaison(saison.value)
-    scene.setVillage(ordreVu.value, v.value.etat.empl || [], planVu.value)
+    scene.setVillage(ordreVu.value, v.value.etat.empl || [], planVu.value, gisVus.value)
     scene.setHabitants(...habitantsVus.value)
     scene.setActif(props.actif)
     if (store.placerChantier != null) { const k = store.placerChantier; store.placerChantier = null; const id = chantiers(v.value.etat)[k]?.id; if (id) deplacer({ index: 100000 + k, id, chantier: true }) }
@@ -247,8 +251,8 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', echap)
 })
 
-watch(() => [ordreVu.value.join(','), (v.value.etat.empl || []).join(','), sigPlan.value], () => {
-  scene?.setVillage(ordreVu.value, v.value.etat.empl || [], planVu.value)
+watch(() => [ordreVu.value.join(','), (v.value.etat.empl || []).join(','), sigPlan.value, JSON.stringify(gisVus.value)], () => {
+  scene?.setVillage(ordreVu.value, v.value.etat.empl || [], planVu.value, gisVus.value)
   // le plan a changé (un autre joueur a construit) : on repropose les places encore libres
   proposer()
   if (sel.value && (sel.value.chantier ? enChantier.value[sel.value.index - 100000] : ordre.value[sel.value.index]) !== sel.value.id) { sel.value = null; scene?.setSelection(null) }
@@ -401,7 +405,7 @@ function montrer(id: string) {
         <ul v-if="infos.prod.length" class="prod"><li v-for="p in infos.prod" :key="p">{{ p }}</li></ul>
         <p v-else class="muted" style="margin:0">Ne produit rien.</p>
         <div v-if="infos.texte" class="effet">{{ infos.texte }}</div>
-        <button v-if="sel && !horsPlan(sel.id) && histoire == null" class="btn small" type="button" :disabled="store.enCours" @click="deplacer(sel)">Déplacer</button>
+        <button v-if="sel && !horsPlan(sel.id) && !fixe(sel.id) && histoire == null" class="btn small" type="button" :disabled="store.enCours" @click="deplacer(sel)">Déplacer</button>
         <div v-for="e in infos.effets" :key="e" class="effet">Effet automatique : {{ e }}</div>
       </aside>
     </div>

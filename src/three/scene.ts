@@ -1,14 +1,15 @@
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
-import { BI } from '../data/catalogue'
-import { construireLigne, demiPorte, ECHELLE, ENCEINTE, matFenetre, matEau, rayon, appliquerSaison, teinteSaison, NEIGE, type Plein } from './batiments'
+import { BI, type ResKey } from '../data/catalogue'
+import { PRECIEUX } from '../data/economie'
+import { construireLigne, demiPorte, ECHELLE, ENCEINTE, matFenetre, matEau, rayon, appliquerSaison, teinteSaison, NEIGE, construireJalon, type Plein } from './batiments'
 import { construireBatiment, construireChantier } from './modeles'
 import { matsVitrail, matsBlonds } from './monastere'
 import { construireAbbaye, perche, Y_ERMITAGE, type Abbaye } from './abbaye'
 import type { Saison } from '../logic/calendrier'
 import { cleCase, casesDe, terrainDe, dansLaRoche, exterieur, monastique, estDeco, type Case, type Plan, type Option } from '../logic/plan'
-import { ABBAYE, PALISSADES, ROUTE_PLAINES, ROUTE_NORD, CHEMIN_AVANT_POSTE, CENTRE_AVANT_POSTE, LARGEUR_RIVIERE, CHAMPS, MONTAGNES, ESPACEMENT, dansAbbaye, horsFond, casePiedMont, montagneContre, distLigne, dansPolygone, type P } from '../logic/carte'
+import { ABBAYE, PALISSADES, ROUTE_PLAINES, ROUTE_NORD, CHEMIN_AVANT_POSTE, CENTRE_AVANT_POSTE, FORET, SITES, LARGEUR_RIVIERE, CHAMPS, MONTAGNES, ESPACEMENT, dansAbbaye, horsFond, casePiedMont, montagneContre, distLigne, dansPolygone, type P } from '../logic/carte'
 import { ajouterLigne, fusionLignes, relierIlots, ruban, construirePont, croiserRiviere, passagesRiviere, distRiviereLisse, hauteurSol, solMaillage, versVallee, adoucir, COURS, S, TAILLE_SOL, CARREAUX_SOL } from './terrain'
 import { construirePerso, animerPerso, libererPerso, couleurDe, TAILLE_PERSO, type Perso } from './perso'
 import { Habitants, type Peuplement, type Rect, type Tenue } from './habitants'
@@ -380,8 +381,9 @@ export class VillageScene {
 
   /* ───────── Construction du village ───────── */
   /** plan : case de chaque bâtiment et chantier (logic/plan.ts) */
-  setVillage(ordre: string[], empl: string[], plan: Plan) {
-    const sig = ordre.join(',') + '|' + empl.join(',') + '|' + JSON.stringify(plan.bat) + JSON.stringify(plan.chantiers)
+  /** gis : gisements prospectés ; mine : exploité ; chantier : une mine y est en chantier */
+  setVillage(ordre: string[], empl: string[], plan: Plan, gis: { res: string; mine: boolean; chantier: boolean }[] = []) {
+    const sig = ordre.join(',') + '|' + empl.join(',') + '|' + JSON.stringify(plan.bat) + JSON.stringify(plan.chantiers) + JSON.stringify(gis)
     if (sig === this.signature) return
     const premier = this.signature === ''
     this.signature = sig
@@ -501,6 +503,23 @@ export class VillageScene {
     // posé directement sur l'herbe, sans terrain battu
     const MARGE_RUE = 1.2, MARGE_VOISIN = 0.35, MARGE_DEHORS = 0.6, MARGE_MUR = 2.2
     const travaux: NonNullable<typeof this.lieux>['travaux'] = []
+    // minerai de chaque mine construite : la Mine exploite le gisement de la vallée dont le site est le plus proche,
+    // la Mine d'or le gisement précieux de l'avant-poste ; les gisements sans mine ont un jalon de prospection
+    const mineraiDe = new Map<number, string>()
+    {
+      const base = gis.filter(g => g.mine && !PRECIEUX.includes(g.res as ResKey)).map(g => g.res)
+      for (const x of parcelles) {
+        if (x.id === 'mine_fer') mineraiDe.set(x.k, 'fer')
+        else if (x.id === 'mine_or') { const g = gis.find(g => g.mine && PRECIEUX.includes(g.res as ResKey)); if (g) mineraiDe.set(x.k, g.res) }
+        else if (x.id === 'mine' && base.length) {
+          const site = (r: string) => SITES[r] ?? [-8.5, -9]
+          const d = (r: string) => Math.hypot(site(r)[0] - x.c[0], site(r)[1] - x.c[1])
+          const r = base.reduce((a, b) => d(b) < d(a) ? b : a)
+          base.splice(base.indexOf(r), 1)
+          mineraiDe.set(x.k, r)
+        }
+      }
+    }
     const poser = (x: typeof parcelles[number], chantier: boolean) => {
       const t = terrainDe(x)
       // monastère : une allée entre les bâtiments ; ceux du bord de l'abbaye s'écartent du mur d'enceinte
@@ -515,7 +534,8 @@ export class VillageScene {
       const tourne = Math.abs(Math.sin(t.theta)) > 0.5
       const lot = { w: (tourne ? sz : sx) / ECHELLE, d: (tourne ? sx : sz) / ECHELLE }
       const roche = dansLaRoche(x.id)
-      const g = chantier ? construireChantier(x.id, 500 + x.k, roche ? undefined : lot) : construireBatiment(x.id, x.k + 1, roche ? undefined : lot)
+      const minerai = chantier ? undefined : mineraiDe.get(x.k)
+      const g = chantier ? construireChantier(x.id, 500 + x.k, roche ? undefined : lot) : construireBatiment(x.id, x.k + 1, roche ? undefined : lot, minerai ? { minerai } : undefined)
       g.position.set(cx, perche(x) ? Y_ERMITAGE : 0, cz)
       g.scale.setScalar(ECHELLE)
       g.rotation.y = t.theta
@@ -547,6 +567,17 @@ export class VillageScene {
     }
     parcelles.forEach(x => poser(x, false))
     chantiersParcelle.forEach(x => poser(x, true))
+    // jalons de prospection : au site du gisement, descendu jusqu'au fond de la vallée (ou de la clairière)
+    gis.filter(g => !g.mine && !g.chantier).forEach((g, n) => {
+      const precieux = PRECIEUX.includes(g.res as ResKey)
+      let [i, j] = precieux ? [CENTRE_AVANT_POSTE[0] + 0.6, CENTRE_AVANT_POSTE[1] - 2.0] as P : SITES[g.res] ?? [-8.5, -9]
+      for (let k = 0; k < 40 && horsFond([i, j]) > -0.35; k++) { const [vx, vz] = versVallee(i * S, j * S); i += vx * 0.1; j += vz * 0.1 }
+      const m = construireJalon(g.res, n + 1)
+      m.position.set(i * S + (n % 2) * 2.5, 0, j * S)
+      m.rotation.y = n * 1.3
+      m.scale.setScalar(ECHELLE)
+      this.groupeBat.add(m)
+    })
     const placerChantier = (id: string, k: number, x: number, z: number, theta: number) => {
       const g = construireChantier(id, 500 + k)
       g.position.set(x, 0, z)
@@ -1160,20 +1191,27 @@ export class VillageScene {
 
     // forêt (instanciée) : au pied des montagnes, et quelques bosquets dans les plaines
     const avecForet = empl.includes('F')
-    const nbArbres = avecForet ? 1000 : 500
-    const tronc = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.18, 0.24, 1.2, 5), new THREE.MeshStandardMaterial({ color: 0x5a3d26, flatShading: true }), nbArbres)
-    const bas = new THREE.InstancedMesh(new THREE.ConeGeometry(1.6, 3.2, 6), new THREE.MeshStandardMaterial({ color: 0x2c573d, flatShading: true }), nbArbres)
-    const haut = new THREE.InstancedMesh(new THREE.ConeGeometry(1.15, 2.4, 6), new THREE.MeshStandardMaterial({ color: 0x3a6f4f, flatShading: true }), nbArbres)
+    const nbArbres = avecForet ? 1000 : 500, nbForet = 260
+    const tronc = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.18, 0.24, 1.2, 5), new THREE.MeshStandardMaterial({ color: 0x5a3d26, flatShading: true }), nbArbres + nbForet)
+    const bas = new THREE.InstancedMesh(new THREE.ConeGeometry(1.6, 3.2, 6), new THREE.MeshStandardMaterial({ color: 0x2c573d, flatShading: true }), nbArbres + nbForet)
+    const haut = new THREE.InstancedMesh(new THREE.ConeGeometry(1.15, 2.4, 6), new THREE.MeshStandardMaterial({ color: 0x3a6f4f, flatShading: true }), nbArbres + nbForet)
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), p = new THREE.Vector3()
     let placés = 0
-    for (let k = 0; placés < nbArbres && k < nbArbres * 12; k++) {
-      const x = (alea(k * 3 + 1) - 0.5) * 420 * ESPACEMENT, z = (alea(k * 3 + 2) - 0.5) * 420 * ESPACEMENT
+    // la forêt du nord-est (carte.ts), serrée sur la pente au-dessus du camp de bûcherons, puis les arbres épars
+    const [fx0, fx1, fz0, fz1] = [Math.min(...FORET.map(p => p[0])), Math.max(...FORET.map(p => p[0])), Math.min(...FORET.map(p => p[1])), Math.max(...FORET.map(p => p[1]))]
+    for (let k = 0; placés < nbArbres + nbForet && k < (nbArbres + nbForet) * 12; k++) {
+      const foret = placés < nbForet && k < nbForet * 12
+      const x = foret ? (fx0 + alea(k * 5 + 11) * (fx1 - fx0)) * S : (alea(k * 3 + 1) - 0.5) * 420 * ESPACEMENT
+      const z = foret ? (fz0 + alea(k * 5 + 12) * (fz1 - fz0)) * S : (alea(k * 3 + 2) - 0.5) * 420 * ESPACEMENT
       const cs = versCase(x, z), d = horsFond(cs)
       // en lisière, au bas des pentes, là où l'on ne construit pas
       // (pas devant l'entrée des mines et carrières, au pied des pentes)
       const pente = d > -0.5 && d < 1.5 && !casePiedMont([Math.round(cs[0]), Math.round(cs[1])])
       const bosquet = d < -1.5 && Math.hypot(cs[0], cs[1]) > 17 && !dansPolygone(cs, CHAMPS) && alea(k + 77) < 0.18
-      if ((!pente && !bosquet) || degage(x, z) || distRiviereLisse(x, z) < 5) continue
+      const bois = foret && dansPolygone(cs, FORET) && d > -0.45 && d < 3.5
+        && ![-1, 0, 1].some(di => [-1, 0, 1].some(dj => casePiedMont([Math.round(cs[0]) + di, Math.round(cs[1]) + dj])))
+      if (foret ? !bois : (!pente && !bosquet)) continue
+      if (degage(x, z) || distRiviereLisse(x, z) < 5) continue
       const s = 0.8 + alea(k * 3 + 3) * 0.8, yh = hauteurSol(x, z, d)
       // jamais dans la roche ni planté contre son flanc : tout le feuillage (rayon 1,6 × s) reste dehors
       if (contreRoche(x, z, yh, 1.7 * s)) continue

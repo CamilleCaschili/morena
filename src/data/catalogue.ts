@@ -12,14 +12,16 @@ export type Shape =
   | 'maison' | 'atelier' | 'grand' | 'grange' | 'tour' | 'chapelle' | 'puits' | 'champ' | 'verger' | 'vigne'
   | 'ruches' | 'camp' | 'mine' | 'carriere' | 'place' | 'route' | 'fosse' | 'palissade' | 'mur' | 'porte'
   | 'etal' | 'arene' | 'stele' | 'sanctuaire' | 'deco'
-export interface ShapeOpt { mat?: 'bois' | 'pierre' | 'enduit' | 'sombre'; roof?: 'rouge' | 'ardoise' | 'chaume' | 'vert' | 'bleu'; big?: boolean; cabin?: boolean; flowers?: boolean }
+export interface ShapeOpt { mat?: 'bois' | 'pierre' | 'enduit' | 'sombre'; roof?: 'rouge' | 'ardoise' | 'chaume' | 'vert' | 'bleu'; big?: boolean; cabin?: boolean; flowers?: boolean
+  /** mine : minerai de son gisement (couleur du minerai) */
+  minerai?: string }
 /** Prospérité, Cohésion, Sécurité */
 export type JaugeKey = 'pro' | 'coh' | 'sec'
 export interface Batiment {
   id: string; nom: string; cat: CatKey; empl: EmplKey
   cost: Partial<Record<ResKey, number>> | null   // null = ne se construit pas (mine déjà présente)
   mo: number                                      // main-d'œuvre occupée (miliciens pour les défenses)
-  req: string[][]                                 // ET de groupes OU ; '@gisement' = un gisement prospecté libre
+  req: string[][]                                 // ET de groupes OU ; '@gisement' / '@precieux' = un gisement prospecté libre
   shape: Shape; opt: ShapeOpt
   effet: string                                   // texte du tableur
   jauges: Record<JaugeKey, number>                // apport de chaque exemplaire
@@ -107,7 +109,7 @@ const RAW: Raw[] = [
 ['verrerie','Verrerie','industrie','T',[10,15,0,0,0,0],3,'charbonniere','atelier',{roof:'bleu'},'+1 Prospérité (vitres, verrerie fine, fierté artisanale) ; nécessite un bon accès au Charbon pour un plein rendement',[1,0,0]],
 ['poterie','Atelier de poterie','industrie','T',[8,10,0,0,0,0],2,'','atelier',{roof:'rouge'},'+1 Prospérité (poteries et céramiques utilitaires et décoratives)',[1,0,0]],
 ['chandelle','Fabrique de chandelles','industrie','T',[8,0,0,0,0,0],2,'apiculteur','maison',{roof:'chaume'},'+1 Cohésion (éclairage, veillées) ; petite source de revenu (+1 Prospérité)',[1,1,0]],
-['mine','Mine','industrie','T',[0,25,0,0,0,0],5,'@gisement','mine',{},'Exploite un gisement prospecté (minerai, roche…) ; sa production dépend de la qualité du gisement'],
+['mine','Mine','industrie','T',[0,25,0,0,0,0],5,'@gisement','mine',{},'Exploite un gisement prospecté de la vallée (fer ou charbon) ; sa production dépend de la qualité du gisement'],
 ['fromagerie','Fromagerie','agri','T',[10,0,0,15,0,0],2,'elevage','maison',{roof:'chaume'},'+1 Prospérité, +1 Cohésion (spécialité locale appréciée)',[1,1,0]],
 ['champs','Champs cultivés','agri','T',[15,0,0,0,0,0],4,'puits','champ',{},'+2 Prospérité',[2,0,0]],
 ['verger','Verger','agri','T',[10,0,0,0,0,0],3,'','verger',{},'+1 Prospérité, +1 Cohésion (symbole de long terme, patience)',[1,1,0]],
@@ -172,7 +174,7 @@ const RAW: Raw[] = [
 ['mine_fer','Mine de fer','special','M',null,0,'','mine',{},'Gisement déjà exploité au début de la partie'],
 ['mine_precieuse','Mine précieuse','special','M',null,0,'','mine',{},'Gisement déjà exploité au début de la partie'],
 // avant-poste minier : dans la montagne, au gisement d'or dessiné par le MJ (voir carte.ts)
-['mine_or','Mine d\'or','avant_poste','M',[0,25,10,0,15,0],5,'','grand',{},'Produit du minerai d\'or selon la qualité du gisement : de 1d2 (qualité 1) à 1d10 (qualité 5), à préciser dans l\'onglet Règles ; nécessite des outils de minage'],
+['mine_or','Mine d\'or','avant_poste','M',[0,25,10,0,15,0],5,'@precieux','grand',{},'Exploite le gisement précieux de l\'avant-poste (or, argent, titane, jade, soufre ou diamant) ; sa production dépend de la qualité du gisement ; nécessite des outils de minage'],
 ['campement','Campement de tentes','avant_poste','M',[5,0,0,5,0,20],2,'','camp',{},'Loge jusqu\'à 10 hommes ; −1 Cohésion (inconfort) ; structure provisoire, remplacée par la Maison en pierre',[0,-1,0]],
 ['depot_ap','Dépôt de ressources','avant_poste','M',[15,20,0,0,8,0],3,'campement','grange',{mat:'bois',roof:'ardoise'},'Stocke le minerai'],
 ['outils_minage','Fabricant d\'outils de minage','avant_poste','M',[10,15,0,0,25,0],3,'forge','atelier',{mat:'pierre',roof:'ardoise'},'Produit et répare les outils de minage ; sans lui, le rendement de la mine est réduit de moitié'],
@@ -260,4 +262,21 @@ export const B: Batiment[] = RAW.map(([id, nom, cat, empl, c, mo, req, shape, op
   req: req ? req.split(',').map(g => g.split('|')) : [],
 }))
 export const BI: Record<string, Batiment> = Object.fromEntries(B.map(b => [b.id, b]))
-export const nomBat = (id: string) => id === '@gisement' ? 'un gisement prospecté' : BI[id]?.nom ?? id
+export const nomBat = (id: string) => id === '@gisement' ? 'un gisement prospecté (fer ou charbon)' : id === '@precieux' ? 'un gisement précieux prospecté' : BI[id]?.nom ?? id
+
+/** « Bâtiment unique » du tableur : il ne se construit qu'une fois (chantier en cours compris) */
+export const UNIQUES = new Set([
+  'puits', 'conseil', 'cimetiere', 'chapelle', 'ecole', 'ecuries', 'auberge', 'comptoir', 'banque', 'guilde', 'cordonnier', 'menuisier',
+  'teinturier', 'ceinturier', 'boulangerie', 'parfumerie', 'charbonniere', 'tannerie', 'tissage', 'maconnerie', 'armurerie', 'forge_maitre',
+  'marechal', 'tonnelier', 'brasseur', 'scierie', 'bucherons', 'carriere', 'tailleur', 'verrerie', 'poterie', 'chandelle', 'fromagerie',
+  'champs', 'verger', 'elevage', 'horticulteur', 'apiculteur', 'vignoble', 'chasseurs', 'cuisines', 'boucher', 'cuisines_chateau',
+  'tour_guet', 'caserne', 'bastion', 'place', 'taverne', 'arene', 'theatre', 'bains', 'bibliotheque', 'barbier', 'herboristerie', 'medecin',
+  'alchimiste', 'silos', 'elevage_ext', 'orfevrerie', 'bastion_roc', 'carriere_ind', 'grand_marche', 'relais', 'peage', 'port',
+  'chantier_naval', 'phare', 'route_com', 'garnison', 'antenne', 'scierie_ind', 'trappeurs', 'sanctuaire',
+  // monastère
+  'chapelle_mon', 'dortoir_moines', 'dortoir_nonnes', 'scriptorium', 'ferme_baies', 'ferme_herbes', 'champ_chou', 'champ_navet', 'grange_mon',
+  'refectoire', 'cuisine_mon', 'enclos_mon', 'cloitre', 'chai', 'distillerie', 'hospice', 'tresorerie', 'abbatiale', 'ermitage',
+  // avant-poste minier (la maison en pierre peut se construire plusieurs fois)
+  'mine_or', 'campement', 'depot_ap', 'outils_minage', 'ferme_champignons', 'camp_chasse', 'puits_source', 'reserve_vivres', 'feu_camp',
+  'infirmerie_ap', 'tour_ap', 'auberge_ap',
+])

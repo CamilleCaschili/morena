@@ -14,7 +14,7 @@
  * La place choisie par les joueurs est gardée dans l'état du village (places, ou chantier.place).
  */
 import { BI, type Shape } from '../data/catalogue'
-import { caseCoeur, caseDehors, caseVignoble, casePiedMont, caseRiviere, caseMonastere, caseGardee, caseAvantPoste, dansAbbaye, CASE_ERMITAGE, CENTRE_AVANT_POSTE, horsVallee, PALISSADES, SITES, type P } from './carte'
+import { caseCoeur, caseDehors, caseVignoble, casePiedMont, caseRiviere, caseMonastere, caseGardee, caseAvantPoste, dansAbbaye, CASE_ERMITAGE, CENTRE_AVANT_POSTE, horsVallee, PALISSADES, SITES, FORET_BUCHERONS, type P } from './carte'
 
 export type Case = [number, number]
 /** place enregistrée : case du bâtiment (coin nord-ouest de son bloc) et, en 3e, 1 s'il est tourné d'un quart de tour */
@@ -26,6 +26,11 @@ const FORMES_EXT: Shape[] = ['champ', 'verger', 'vigne', 'ruches', 'camp', 'mine
 const IDS_EXT = ['elevage', 'elevage_ext', 'silos', 'charbonniere', 'scierie', 'scierie_ind', 'tannerie']
 
 export const dansEnceinte = (id: string) => !!BI[id] && ENCEINTE.includes(BI[id].shape)
+/** emplacements imposés (carte.ts) : la carrière contre la paroi ouest, la carrière industrielle au fond de la vallée,
+ * la scierie au bord du ruisseau, le camp de bûcherons contre la forêt du nord-est ; ils ne se déplacent pas */
+export const FIXES: Record<string, P> = { carriere: [-4, -18], carriere_ind: [-7, -18], scierie: [-3.2, -10.2], bucherons: FORET_BUCHERONS }
+/** ne se déplace pas : emplacement imposé, ou mine creusée sur son gisement */
+export const fixe = (id: string) => id in FIXES || BI[id]?.shape === 'mine' || id === 'mine_or'
 export const monastique = (id: string) => BI[id]?.cat === 'monastere'
 export const avantPoste = (id: string) => BI[id]?.cat === 'avant_poste'
 export const exterieur = (id: string) => { const b = BI[id]; return !!b && (monastique(id) || avantPoste(id) || FORMES_EXT.includes(b.shape) || IDS_EXT.includes(b.id)) }
@@ -91,6 +96,7 @@ export function casesDe(x: { id: string; c: Case | null; o: number }): Case[] {
 /** où chaque bâtiment de production préfère s'installer ; res : minerai du gisement d'une mine */
 function attrait(id: string, res?: string): { p: P; vigne?: boolean } {
   if (avantPoste(id)) return { p: CAMP_PREFERE[id] ?? CENTRE_AVANT_POSTE }
+  if (FIXES[id]) return { p: FIXES[id] }
   const s = BI[id]?.shape
   if (s === 'vigne' || s === 'verger') return { p: [-7.2, 0.6], vigne: true }
   if (id === 'elevage' || id === 'elevage_ext') return { p: [-7, 12] }
@@ -305,7 +311,9 @@ export function calculerPlan(ordre: string[], places: Record<string, Place> = {}
   // 1. places choisies, si la carte les permet toujours
   const ranger = (x: Cible, p?: Place, res?: string) => {
     const valable = (r: Regle) => !!p && !!essai(contenu, x.id, [p[0], p[1]], p[2] ?? 0, r)
-    if (p && (valable(regleDe(x.id, roche())) || (!exterieur(x.id) && valable(regleInstalle)))) prendre(contenu, x, [p[0], p[1]], p[2] ?? 0)
+    // un emplacement imposé ne tient pas compte de la place enregistrée
+    if (x.id in FIXES) prod.unshift({ x, res })
+    else if (p && (valable(regleDe(x.id, roche())) || (!exterieur(x.id) && valable(regleInstalle)))) prendre(contenu, x, [p[0], p[1]], p[2] ?? 0)
     else if (exterieur(x.id)) prod.push({ x, res })
     else coeur.push(x)
   }
@@ -360,6 +368,7 @@ const trouver = (p: Plan, r: Reperee) => r.chantier ? p.chantiers.find(x => x.k 
 
 /** Places où l'on peut poser le bâtiment id ; sans : le bâtiment déplacé, dont la place actuelle compte comme libre. */
 export function placesLibres(p: Plan, id: string, sans?: Reperee): Option[] {
+  if (fixe(id)) return []
   const contenu: Contenu = new Map([...p.contenu].map(([k, v]) => [k, { ...v }]))
   const moi = sans ? trouver(p, sans) : undefined
   if (moi?.c) for (const c of casesDe(moi)) {
