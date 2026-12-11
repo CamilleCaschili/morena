@@ -7,6 +7,7 @@ import { placesLibres, cleInstance, memePlace, horsPlan, fixe, monastique, avant
 import { saisonDe, dateMin, dateDe, nomMois, anDe, SAISONS, ORDRE_SAISONS, type Saison } from '../logic/calendrier'
 import { BI, CATS, RES, JAUGES, type CatKey, type JaugeKey } from '../data/catalogue'
 import { DORTOIRS, PAR_DORTOIR, type Religieux } from '../data/economie'
+import { ZONES, zonesAvec, sansAccents } from '../logic/zones'
 import type { VillageScene, Mode, Selection, Graphismes } from '../three/scene'
 import Joystick from './Joystick.vue'
 
@@ -39,6 +40,10 @@ async function basculerPleinEcran() {
 }
 const majPlein = () => { pleinEcran.value = pleinCss.value || elementPlein() === cadre.value }
 const echap = (e: KeyboardEvent) => {
+  const t = e.target as HTMLElement | null
+  if (e.key === '/' && props.actif && histoire.value == null && !(t && ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName))) {
+    e.preventDefault(); champ.value?.focus(); return
+  }
   if (e.key === 'Escape' && deplacement.value) { finirDeplacement(); return }
   if (e.key === 'Escape' && photo.value) { fermerPhoto(); return }
   if (e.key === 'Escape' && histoire.value != null) { fermerHistoire(); return }
@@ -120,13 +125,61 @@ const habitantsVus = computed((): [number | null, number, number, number] => {
   return [pop == null ? null : Math.round(pop * k), Math.round(soldats.value * k), religieux('moines'), religieux('nonnes')]
 })
 watch(habitantsVus, (h, avant) => { if (h.some((x, i) => x !== avant[i])) scene?.setHabitants(...h) })
-/** le monastère et l'avant-poste minier sont à l'écart du village : un bouton mène à chacun (et un autre en revient) */
-const monastere = computed(() => [...ordreVu.value, ...enChantier.value].some(monastique))
-const campMinier = computed(() => [...ordreVu.value, ...enChantier.value].some(avantPoste))
-const vue = ref<'ensemble' | 'monastere' | 'avant_poste'>('ensemble')
-function changerVue(lieu: 'ensemble' | 'monastere' | 'avant_poste') {
-  vue.value = lieu
-  scene?.cadrer(lieu, true)
+/* ── Aller à un quartier : la caméra y vole, ou le promeneur y est mené ── */
+/** quartiers où il y a quelque chose : bâtiments, chantiers et mines des gisements */
+const zones = computed(() => zonesAvec([
+  ...ordreVu.value, ...(histoire.value == null ? enChantier.value : []),
+  ...gisVus.value.filter(g => g.mine).map(g => `mine:${g.res}`),
+]))
+function allerA(e: Event) {
+  const el = e.target as HTMLSelectElement, id = el.value
+  el.value = ''
+  el.blur()
+  if (!id) return
+  scene?.allerA(ZONES.find(z => z.id === id) ?? null)
+}
+
+/* ── Chercher un bâtiment : les noms se filtrent à chaque lettre (accents et majuscules ignorés) ── */
+const requete = ref('')
+const champ = ref<HTMLInputElement | null>(null)
+const listeOuverte = ref(false)
+const choixRes = ref(0)
+const lieuDe = (id: string) => monastique(id) ? 'Monastère' : avantPoste(id) ? 'Avant-poste' : ''
+const resultats = computed(() => {
+  const mots = sansAccents(requete.value).split(/\s+/).filter(Boolean)
+  if (!mots.length) return []
+  const vus = new Map<string, { cle: string; id: string; nom: string; n: number; chantier: boolean; lieu: string; rang: number }>()
+  const ajouter = (id: string, chantier: boolean) => {
+    const cle = (chantier ? 'c:' : '') + id, deja = vus.get(cle)
+    if (deja) { deja.n++; return }
+    const nom = BI[id]?.nom ?? id, n = sansAccents(nom)
+    if (!mots.every(m => n.includes(m))) return
+    // d'abord les noms qui commencent par ce qu'on tape, puis ceux dont un mot commence ainsi
+    const rang = n.startsWith(mots[0]) ? 0 : n.split(/[\s'’/()-]+/).some(w => w.startsWith(mots[0])) ? 1 : 2
+    vus.set(cle, { cle, id, nom, n: 1, chantier, lieu: lieuDe(id), rang })
+  }
+  for (const id of ordre.value) ajouter(id, false)
+  for (const id of enChantier.value) ajouter(id, true)
+  return [...vus.values()].sort((a, b) => a.rang - b.rang || +a.chantier - +b.chantier || a.nom.localeCompare(b.nom, 'fr')).slice(0, 8)
+})
+watch(requete, () => { choixRes.value = 0; listeOuverte.value = true })
+function choisirResultat(r: { id: string; chantier: boolean }) {
+  requete.value = ''
+  listeOuverte.value = false
+  champ.value?.blur()
+  if (r.chantier) {
+    // plusieurs chantiers du même bâtiment : chaque recherche passe au suivant
+    const ks = enChantier.value.flatMap((x, k) => x === r.id ? [k] : [])
+    const k = sel.value?.chantier && sel.value.id === r.id ? ks.indexOf(sel.value.index - 100000) : -1
+    montrerChantier(ks[(k + 1) % ks.length], false)
+  } else montrer(r.id, false)
+}
+function toucheRecherche(e: KeyboardEvent) {
+  const n = resultats.value.length
+  if (e.key === 'ArrowDown' && n) { e.preventDefault(); listeOuverte.value = true; choixRes.value = (choixRes.value + 1) % n }
+  else if (e.key === 'ArrowUp' && n) { e.preventDefault(); choixRes.value = (choixRes.value - 1 + n) % n }
+  else if (e.key === 'Enter' && n) { e.preventDefault(); choisirResultat(resultats.value[Math.min(choixRes.value, n - 1)]) }
+  else if (e.key === 'Escape') { requete.value = ''; listeOuverte.value = false; champ.value?.blur() }
 }
 
 /* ── Photo du village, à garder ou à partager ── */
@@ -270,7 +323,6 @@ watch(() => props.actif, a => {
 function basculer(m: Mode) {
   if (mode.value === 'balade' && m !== 'balade') balade?.partir()
   mode.value = m; scene?.setMode(m)
-  vue.value = 'ensemble'
 }
 function basculerVue() { troisieme.value = !troisieme.value; scene?.setVue(troisieme.value) }
 function basculerNuit() { nuit.value = !nuit.value; scene?.setNuit(nuit.value) }
@@ -285,6 +337,8 @@ const infos = computed(() => {
     effets: effetsDe(v.value.regles, bat.value.id).map(decrireEffet),
     texte: bat.value.effet,
     nb: cnt(v.value.etat, bat.value.id),
+    /** numéro de l'exemplaire montré, parmi ceux du même bâtiment */
+    rang: c ? 0 : ordre.value.slice(0, (sel.value?.index ?? 0) + 1).filter(x => x === bat.value!.id).length,
   }
 })
 
@@ -304,19 +358,23 @@ const parCat = computed(() => {
   }
   return (Object.keys(CATS) as CatKey[]).filter(c => m[c]).map(c => ({ c, l: CATS[c], items: m[c]! }))
 })
-function montrerChantier(k: number) {
-  if (mode.value === 'balade') basculer('maquette')
-  sel.value = { index: 100000 + k, id: enChantier.value[k], chantier: true }
-  scene?.setSelection(sel.value.index)
-  hote.value?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+/** fait voir un bâtiment (ou un chantier) : la caméra y vole en maquette, le promeneur y est mené en balade */
+function viser(s: Selection, defiler: boolean) {
+  if (histoire.value != null) fermerHistoire()
+  sel.value = s
+  scene?.setSelection(s.index)
+  if (mode.value === 'balade') scene?.mener(s.index)
+  if (defiler) hote.value?.scrollIntoView({ behavior: 'smooth', block: 'center' })
 }
-function montrer(id: string) {
-  const i = ordre.value.indexOf(id)
-  if (i < 0) return
-  if (mode.value === 'balade') basculer('maquette')
-  sel.value = { index: i, id }
-  scene?.setSelection(i)
-  hote.value?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+function montrerChantier(k: number, defiler = true) {
+  if (enChantier.value[k]) viser({ index: 100000 + k, id: enChantier.value[k], chantier: true }, defiler)
+}
+/** plusieurs exemplaires : chaque fois le suivant */
+function montrer(id: string, defiler = true) {
+  const is = ordre.value.flatMap((x, i) => x === id ? [i] : [])
+  if (!is.length) return
+  const k = sel.value && !sel.value.chantier && sel.value.id === id ? is.indexOf(sel.value.index) : -1
+  viser({ index: is[(k + 1) % is.length], id }, defiler)
 }
 </script>
 
@@ -354,9 +412,25 @@ function montrer(id: string) {
           <option value="basse">Graphismes : basse</option>
         </select>
         <button class="btn small" type="button" @click="basculerNuit">{{ nuit ? 'Voir de jour' : 'Voir de nuit' }}</button>
-        <button v-if="mode === 'maquette' && vue !== 'ensemble'" class="btn small" type="button" @click="changerVue('ensemble')">Vue d’ensemble</button>
-        <button v-if="mode === 'maquette' && monastere && vue !== 'monastere'" class="btn small" type="button" @click="changerVue('monastere')">Voir le monastère</button>
-        <button v-if="mode === 'maquette' && campMinier && vue !== 'avant_poste'" class="btn small" type="button" @click="changerVue('avant_poste')">Voir l’avant-poste</button>
+        <select id="v-zone" class="saison zone" aria-label="Aller à un quartier" @change="allerA">
+          <option value="" selected disabled>Aller à…</option>
+          <option value="ensemble">{{ mode === 'balade' ? 'Porte du village' : 'Vue d’ensemble' }}</option>
+          <option v-for="z in zones" :key="z.id" :value="z.id">{{ z.nom }}</option>
+        </select>
+        <div v-if="histoire == null" class="recherche">
+          <input ref="champ" v-model="requete" type="search" placeholder="Chercher un bâtiment…" autocomplete="off" aria-label="Chercher un bâtiment (raccourci : /)"
+            role="combobox" aria-autocomplete="list" aria-controls="v-resultats" :aria-expanded="listeOuverte && resultats.length > 0"
+            :aria-activedescendant="listeOuverte && resultats.length ? 'v-res-' + choixRes : undefined"
+            @focus="listeOuverte = true" @blur="listeOuverte = false" @keydown="toucheRecherche">
+          <ul v-if="listeOuverte && requete.trim()" id="v-resultats" role="listbox" aria-label="Bâtiments trouvés">
+            <li v-for="(r, k) in resultats" :id="'v-res-' + k" :key="r.cle" role="option" :aria-selected="k === choixRes" :class="{ actif: k === choixRes }"
+              @mousedown.prevent="choisirResultat(r)" @mousemove="choixRes = k">
+              <span class="nomres"><template v-if="r.chantier">Chantier : </template>{{ r.nom }}<b v-if="r.n > 1"> ×{{ r.n }}</b></span>
+              <span v-if="r.lieu" class="lieu">{{ r.lieu }}</span>
+            </li>
+            <li v-if="!resultats.length" class="vide" aria-disabled="true">Aucun bâtiment de ce nom au village.</li>
+          </ul>
+        </div>
         <button v-if="mode === 'maquette' && ordre.length > 1" class="btn small" type="button" :aria-pressed="histoire != null" @click="histoire == null ? ouvrirHistoire() : fermerHistoire()">Histoire du village</button>
         <button class="btn small" type="button" :disabled="photoEnCours || !!erreur3d" @click="photographier">{{ photoEnCours ? 'Photo…' : 'Photo' }}</button>
         <button class="btn small" type="button" :aria-pressed="pleinEcran" @click="basculerPleinEcran">{{ pleinEcran ? 'Quitter le plein écran' : 'Plein écran' }}</button>
@@ -368,7 +442,7 @@ function montrer(id: string) {
         <template v-if="tactile">Joystick pour marcher, glisse pour regarder autour.</template>
         <template v-else>ZQSD ou flèches pour marcher, A / E pour tourner, Maj pour courir, glisse la souris pour regarder.</template>
       </p>
-      <p v-else class="aide">Glisse ou A / E pour tourner, pince ou molette pour zoomer, touche un bâtiment pour sa fiche.</p>
+      <p v-else class="aide">Glisse ou A / E pour tourner, pince ou molette pour zoomer, touche un bâtiment pour sa fiche, touche deux fois le sol pour t’y rendre.</p>
 
       <div v-if="deplacement" class="placer">
         <span>Survole les cases vertes : le cadre jaune montre la place que prendra <b>{{ BI[deplacement.id]?.nom }}</b>, clique pour l'y poser. Les champs, mines et autres bâtiments de production ont leur place hors des murs.</span>
@@ -397,7 +471,7 @@ function montrer(id: string) {
           <div>
             <div class="nom">{{ bat.nom }}</div>
             <div v-if="infos.chantier" class="chantier">Chantier</div>
-            <div class="muted cat">{{ CATS[bat.cat] }}<template v-if="infos.nb > 1"> · {{ infos.nb }} exemplaires</template></div>
+            <div class="muted cat">{{ CATS[bat.cat] }}<template v-if="infos.nb > 1"> · <template v-if="infos.rang">n° {{ infos.rang }} sur {{ infos.nb }}</template><template v-else>{{ infos.nb }} exemplaires</template></template></div>
           </div>
           <button class="btn small ghost" type="button" aria-label="Fermer la fiche" @click="sel = null; scene?.setSelection(null)">✕</button>
         </div>
@@ -405,7 +479,10 @@ function montrer(id: string) {
         <ul v-if="infos.prod.length" class="prod"><li v-for="p in infos.prod" :key="p">{{ p }}</li></ul>
         <p v-else class="muted" style="margin:0">Ne produit rien.</p>
         <div v-if="infos.texte" class="effet">{{ infos.texte }}</div>
-        <button v-if="sel && !horsPlan(sel.id) && !fixe(sel.id) && histoire == null" class="btn small" type="button" :disabled="store.enCours" @click="deplacer(sel)">Déplacer</button>
+        <div v-if="sel && ((!horsPlan(sel.id) && !fixe(sel.id) && histoire == null) || (infos.rang && infos.nb > 1))" class="row">
+          <button v-if="!horsPlan(sel.id) && !fixe(sel.id) && histoire == null" class="btn small" type="button" :disabled="store.enCours" @click="deplacer(sel)">Déplacer</button>
+          <button v-if="infos.rang && infos.nb > 1 && histoire == null" class="btn small" type="button" @click="montrer(sel.id, false)">Exemplaire suivant</button>
+        </div>
         <div v-for="e in infos.effets" :key="e" class="effet">Effet automatique : {{ e }}</div>
       </aside>
     </div>
@@ -499,6 +576,14 @@ function montrer(id: string) {
 .tags .tag:hover { border-color: var(--muted) }
 .tags .tag.chantier { border-style: dashed }
 .petit { font-size: .85rem }
+.recherche { position: relative }
+.recherche input { border: 1px solid var(--line); background: var(--raised); color: var(--fg); border-radius: 8px; padding: 5px 9px; font-size: .85rem; font-weight: 600; width: 190px; max-width: 100% }
+.recherche ul { position: absolute; top: calc(100% + 4px); left: 0; z-index: 5; min-width: 100%; width: max-content; max-width: min(360px, 80vw); margin: 0; padding: 4px; list-style: none; background: var(--raised); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 10px 30px rgba(0,0,0,.25) }
+.recherche li { display: flex; gap: 10px; justify-content: space-between; align-items: baseline; padding: 6px 8px; border-radius: 6px; cursor: pointer; font-size: .9rem }
+.recherche li.actif { background: var(--surface) }
+.recherche li.vide { cursor: default; color: var(--muted) }
+.recherche .lieu { font-size: .75rem; color: var(--muted); white-space: nowrap }
+.fiche .row { display: flex; gap: 8px; flex-wrap: wrap }
 .barre .saison { border: 1px solid var(--line); background: var(--raised); color: var(--fg); border-radius: 8px; padding: 5px 8px; font-weight: 600; font-size: .85rem; max-width: 100% }
 .fiche .chantier { display: inline-block; font-size: .72rem; text-transform: uppercase; letter-spacing: .07em; font-weight: 800; color: var(--accent) }
 @media (max-width: 560px) {

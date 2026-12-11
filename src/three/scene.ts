@@ -9,7 +9,8 @@ import { matsVitrail, matsBlonds } from './monastere'
 import { construireAbbaye, perche, Y_ERMITAGE, type Abbaye } from './abbaye'
 import type { Saison } from '../logic/calendrier'
 import { cleCase, casesDe, terrainDe, dansLaRoche, exterieur, monastique, estDeco, type Case, type Plan, type Option } from '../logic/plan'
-import { ABBAYE, PALISSADES, ROUTE_PLAINES, ROUTE_NORD, CHEMIN_AVANT_POSTE, CENTRE_AVANT_POSTE, FORET, SITES, LARGEUR_RIVIERE, CHAMPS, MONTAGNES, ESPACEMENT, dansAbbaye, horsFond, casePiedMont, montagneContre, distLigne, dansPolygone, type P } from '../logic/carte'
+import { ABBAYE, PALISSADES, ROUTE_PLAINES, ROUTE_NORD, CHEMIN_AVANT_POSTE, CENTRE_AVANT_POSTE, FORET, SITES, LARGEUR_RIVIERE, CHAMPS, MONTAGNES, ESPACEMENT, dansAbbaye, horsFond, casePiedMont, montagneContre, distLigne, dansPolygone, distRiviere, type P } from '../logic/carte'
+import type { Zone } from '../logic/zones'
 import { ajouterLigne, fusionLignes, relierIlots, ruban, construirePont, croiserRiviere, passagesRiviere, distRiviereLisse, hauteurSol, solMaillage, versVallee, adoucir, COURS, S, TAILLE_SOL, CARREAUX_SOL } from './terrain'
 import { construirePerso, animerPerso, libererPerso, couleurDe, TAILLE_PERSO, type Perso } from './perso'
 import { Habitants, type Peuplement, type Rect, type Tenue } from './habitants'
@@ -21,6 +22,8 @@ interface Autre { p: Perso; cible: THREE.Vector3; yaw: number; vu: number }
 export interface Selection { index: number; id: string; chantier?: boolean }
 /** les chantiers sont numérotés après les bâtiments pour ne pas se mélanger avec leurs index */
 const INDEX_CHANTIER = 100000
+/** en maquette, le point visé ne s'éloigne pas de plus de tant de cases du fond de la vallée */
+const MARGE_CIBLE = 0.6
 /** déblais tassés devant une mine ou une carrière */
 const matDeblais = new THREE.MeshStandardMaterial({ color: 0x8b7f68, roughness: 1, flatShading: true })
 matDeblais.userData.partage = true
@@ -1265,23 +1268,91 @@ export class VillageScene {
   }
 
   /* ───────── Caméra ───────── */
-  /** vue d'ensemble (le village, et le monastère s'il y en a un), le monastère ou l'avant-poste minier ;
-   * vole : la caméra y va en douceur */
-  cadrer(lieu: 'ensemble' | 'monastere' | 'avant_poste' = 'ensemble', vole = false) {
+  /** vue d'ensemble : le village, et le monastère s'il y en a un (on le regarde alors depuis les plaines, au sud,
+   * où la vallée est ouverte) ; vole : la caméra y va en douceur */
+  cadrer(vole = false) {
     const d = this.R * 1.0 + 14, v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z)
-    // avec le monastère, au sud-est, on regarde depuis les plaines : la vallée y est ouverte ;
-    // l'avant-poste, dans sa clairière, se voit du haut de la gorge qui y monte
-    const [ax, az] = CENTRE_AVANT_POSTE
-    const [p, c] = lieu === 'monastere' ? [v(-20, 62, 190), v(72, 0, 118)]
-      : lieu === 'avant_poste' ? [v(ax * S - 52, 78, az * S + 88), v(ax * S, 0, az * S)]
-      : this.lieux?.abbaye ? [v(-66, 98, 172), v(38, 0, 52)] : [v(d * 0.8, d * 0.75, d), v(0, 0, 0)]
-    if (vole && !reduit) { this.vol = { p0: this.camera.position.clone(), c0: this.controls.target.clone(), p, c, t: 0 }; this.cible = null; return }
+    const [p, c] = this.lieux?.abbaye ? [v(-66, 98, 172), v(38, 0, 52)] : [v(d * 0.8, d * 0.75, d), v(0, 0, 0)]
+    this.voler(p, c, vole)
+  }
+  /** la caméra se place en p et regarde c, d'un coup ou en volant */
+  private voler(p: THREE.Vector3, c: THREE.Vector3, vole = true) {
+    this.cible = null
+    if (vole && !reduit) { this.vol = { p0: this.camera.position.clone(), c0: this.controls.target.clone(), p, c, t: 0 }; return }
     this.vol = null
     this.controls.target.copy(c)
     this.camera.position.copy(p)
     this.controls.update()
   }
   private vol: { p0: THREE.Vector3; c0: THREE.Vector3; p: THREE.Vector3; c: THREE.Vector3; t: number } | null = null
+  /** point visé à l'image précédente : on y revient si la vue a glissé dans les montagnes */
+  private cibleSure = new THREE.Vector3()
+  /** Maquette : le point visé reste au fond de la vallée (on ne part pas dans les montagnes en faisant glisser la
+   * vue ; on peut toujours revenir d'un bâtiment adossé à la pente) et suit la hauteur du sol ; la caméra suit. */
+  private garderCible(dt: number) {
+    const t = this.controls.target, cam = this.camera.position, s = this.cibleSure
+    const dehors = (v: THREE.Vector3) => horsFond([v.x / S, v.z / S])
+    const d = dehors(t)
+    if (d > MARGE_CIBLE && d > dehors(s) + 1e-3) {
+      const dx = s.x - t.x, dz = s.z - t.z
+      t.x += dx; t.z += dz; cam.x += dx; cam.z += dz
+    }
+    const dy = (Math.max(0, hauteurSol(t.x, t.z)) - t.y) * Math.min(1, dt * 3)
+    if (Math.abs(dy) > 1e-4) { t.y += dy; cam.y += dy }
+    s.copy(t)
+  }
+
+  /** Vue d'ensemble (null) ou un quartier : en maquette la caméra y vole ; en balade, le promeneur y est mené
+   * (à la porte du village pour la vue d'ensemble). */
+  allerA(z: Zone | null) {
+    if (this.mode === 'balade') {
+      if (z) this.rejoindre(z.centre[0] * S, z.centre[1] * S, 0)
+      else { this.rejoindre(this.depart.x, this.depart.z, 0); this.yaw = 0; this.placerCamera() }
+      return
+    }
+    if (!z) { this.cadrer(true); return }
+    // on cadre le centre du quartier et ses bâtiments, où qu'ils aient été posés ; la caméra recule s'ils s'étalent
+    let x0 = z.centre[0] * S - S, x1 = x0 + 2 * S, z0 = z.centre[1] * S - S, z1 = z0 + 2 * S
+    for (const o of this.cliquables) {
+      if (!z.avec?.(o.userData.id)) continue
+      const p = (o.userData.ancre as THREE.Vector3 | undefined) ?? o.position, r = (o.userData.rayon as number | undefined) ?? 0
+      x0 = Math.min(x0, p.x - r); x1 = Math.max(x1, p.x + r); z0 = Math.min(z0, p.z - r); z1 = Math.max(z1, p.z + r)
+    }
+    const c = new THREE.Vector3((x0 + x1) / 2, 0, (z0 + z1) / 2), vue = new THREE.Vector3(...z.vue).multiplyScalar(S)
+    vue.setLength(Math.min(220, Math.max(vue.length(), Math.hypot(x1 - x0, z1 - z0) * 1.05)))
+    this.voler(c.clone().add(vue), c)
+  }
+  /** Balade : le promeneur est mené devant un bâtiment (trouvé par la recherche). */
+  mener(index: number) {
+    const g = this.cliquables.find(o => o.userData.index === index)
+    if (!g || this.mode !== 'balade') return
+    const p = (g.userData.ancre as THREE.Vector3 | undefined) ?? g.position
+    this.rejoindre(p.x, p.z, ((g.userData.rayon as number | undefined) ?? 2) * 0.8 + 1.2)
+  }
+  /** Balade : on pose le promeneur sur la place libre la plus proche de (x, z), à au moins « loin » de ce point,
+   * de préférence au sud (côté rues), tourné vers lui. */
+  private rejoindre(x: number, z: number, loin: number) {
+    const M = 0.5
+    const libre = (px: number, pz: number) => horsFond([px / S, pz / S]) <= -0.15 && distRiviere([px / S, pz / S]) > 0.55
+      && !this.collisions.some(c => Math.hypot(px - c.x, pz - c.z) < c.r + M)
+      && !this.pleins.some(r => px > r.x0 - M && px < r.x1 + M && pz > r.z0 - M && pz < r.z1 + M)
+    let ici: [number, number] | null = null
+    for (let d = loin; d < loin + 60 && !ici; d += 0.8) {
+      // en partant du sud, puis de part et d'autre
+      for (let k = 0; k <= 16 && !ici; k++) for (const sg of k ? [1, -1] : [1]) {
+        const a = Math.PI / 2 + sg * k * Math.PI / 16, px = x + Math.cos(a) * d, pz = z + Math.sin(a) * d
+        if (libre(px, pz)) { ici = [px, pz]; break }
+      }
+    }
+    const [px, pz] = ici ?? [this.depart.x, this.depart.z]
+    this.pos.set(px, this.sousPieds(px, pz), pz)
+    if (Math.hypot(x - px, z - pz) > 0.3) this.yaw = Math.atan2(-(x - px), -(z - pz))
+    this.pitch = -0.15
+    this.razTouches()
+    this.envoiForce = true
+    this.placerCamera()
+    if (this.moi) this.moi.g.position.copy(this.pos)
+  }
 
   setMode(m: Mode) {
     if (m === this.mode) return
@@ -1296,6 +1367,7 @@ export class VillageScene {
     } else {
       this.controls.enabled = true
       this.cadrer()
+      this.cibleSure.copy(this.controls.target)
     }
     if (this.moi) this.moi.g.visible = m === 'balade' && this.troisieme
   }
@@ -1395,7 +1467,12 @@ export class VillageScene {
     // presque à la verticale sous la caméra : on recule pour le voir de côté
     const cam = this.camera.position, dx = cam.x - p.x, dz = cam.z - p.z
     if (Math.hypot(dx, dz) < cam.y * 0.6) this.vol = { p0: cam.clone(), c0: this.controls.target.clone(), p: new THREE.Vector3(p.x - 42, p.y + 44, p.z + 52), c: p.clone(), t: 0 }
-    else this.cible = p.clone()
+    else if (this.controls.target.distanceTo(p) > 45) {
+      // loin (un autre quartier) : la caméra s'y rend, sous le même angle, à bonne distance
+      const recul = cam.clone().sub(this.controls.target)
+      recul.setLength(THREE.MathUtils.clamp(recul.length(), 55, 85))
+      this.voler(p.clone().add(recul), p.clone())
+    } else this.cible = p.clone()
   }
 
   /** Anime une nuit complète (coucher, nuit, lever) au passage d'un jour. */
@@ -1511,7 +1588,26 @@ export class VillageScene {
     if (clic && e.type === 'pointerup') {
       const o = this.viser(e.clientX, e.clientY)
       this.onSelect?.(o ? { index: o.userData.index, id: o.userData.id, chantier: !!o.userData.chantier } : null)
+      // double-clic (ou double toucher) sur le sol, en maquette : la caméra s'y rend
+      const now = performance.now(), avant = this.dernierClic
+      this.dernierClic = { t: now, x: e.clientX, y: e.clientY }
+      if (!o && this.mode === 'maquette' && avant && now - avant.t < 380 && Math.hypot(e.clientX - avant.x, e.clientY - avant.y) < 30) {
+        this.dernierClic = null
+        this.volerVers(e.clientX, e.clientY)
+      }
     }
+  }
+  private dernierClic: { t: number; x: number; y: number } | null = null
+  /** la caméra se rapproche du point du sol visé à l'écran, sans changer d'angle */
+  private volerVers(x: number, y: number) {
+    const rc = new THREE.Raycaster()
+    rc.setFromCamera(this.ndc(x, y), this.camera)
+    const p = new THREE.Vector3()
+    if (!rc.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), p)) return
+    if (horsFond([p.x / S, p.z / S]) > MARGE_CIBLE) return
+    const recul = this.camera.position.clone().sub(this.controls.target)
+    recul.setLength(Math.min(recul.length(), 70))
+    this.voler(p.clone().add(recul), p)
   }
   private pLeave = () => { this.onHover?.(null, 0, 0) }
   private kDown = (e: KeyboardEvent) => {
@@ -1680,9 +1776,15 @@ export class VillageScene {
         if (this.controls.target.distanceTo(this.cible) < 0.05) this.cible = null
       }
       this.controls.update()
-      // la caméra reste au-dessus du relief : jamais sous le sol des pentes ni dans une montagne
-      const cam = this.camera.position, mini = this.relief(cam.x, cam.z) + 4
-      if (cam.y < mini) { cam.y = mini; this.camera.lookAt(this.controls.target) }
+      if (this.vol || this.cible) this.cibleSure.copy(this.controls.target)
+      else this.garderCible(dt)
+      // la caméra reste au-dessus du relief : jamais dans une montagne ni sous le sol des pentes. Elle remonte en
+      // douceur (un saut à chaque bosse donnait le tournis), sans jamais passer sous la surface.
+      const cam = this.camera.position, sol = this.relief(cam.x, cam.z), mini = sol + 4
+      if (cam.y < mini) {
+        cam.y = Math.max(sol + 1.2, cam.y + (mini - cam.y) * Math.min(1, dt * 5))
+        this.camera.lookAt(this.controls.target)
+      }
     }
 
     this.suivreAutres(dt)
